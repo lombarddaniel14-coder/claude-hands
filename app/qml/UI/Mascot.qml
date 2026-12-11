@@ -1,0 +1,339 @@
+import QtQuick
+import UI
+
+// The little guy, as 2D pixel art: an 8-wide coral body, two square eyes, an arm out each side and
+// four legs. Everything he does is driven by `mood`, `level` (your voice), `lookX/lookY` (where he
+// looks, -1..1), `talking` (his mouth moves while his bubble is written) and one-off reactions
+// through react(name). Nothing animates while he is still, so sitting on screen costs nothing.
+//
+//   grid (12 x 8 pixels):    . . X X X X X X X X . .
+//                            . . X E X X X X E X . .
+//                            A A X X X X X X X X A A
+//                            A A X X X X X X X X A A
+//                            . . X X X X X X X X . .
+//                            . . X X X X X X X X . .
+//                            . . L . L . . L . L . .
+//                            . . L . L . . L . L . .
+Item {
+    id: root
+    property string mood: "idle"   // idle listening thinking working typing happy love excited laughing sorry confused sleepy
+    property real level: 0
+    property real lookX: 0
+    property real lookY: 0
+    property bool talking: false
+    property real s: 84            // body width in px (8 pixels)
+    property bool active: true     // false while hidden: no animation runs
+    property string emote: ""      // heart music question sweat sparkle pencil zzz bang
+    readonly property real u: Math.max(3, Math.round(s / 10.5))  // one pixel, in whole screen pixels so edges stay crisp (Medium: 8 px)
+    width: u * 14
+    height: u * 14
+
+    readonly property color coral: "#EE6D50"
+    readonly property color coralHi: "#F6896E"
+    readonly property color coralLo: "#CB553B"
+    readonly property color ink: "#17120F"
+    readonly property bool happyEyes: mood === "happy" || mood === "love" || mood === "laughing" || mood === "excited"
+    readonly property real effLookX: mood === "thinking" ? -0.35 : mood === "typing" ? 0 : lookX * 0.35
+    readonly property real effLookY: mood === "thinking" ? -0.3 : mood === "typing" ? 0.3 : lookY * 0.3
+    // how far each arm is raised (negative = up, in pixels)
+    readonly property real armBase: mood === "listening" ? -0.35 - level * 1.1
+                                  : mood === "excited" ? -1.2
+                                  : mood === "sorry" || mood === "sleepy" ? 0.7
+                                  : 0
+    property real waveArm: 0
+    property real tapL: 0
+    property real tapR: 0
+
+    signal blinkNow()
+
+    function react(name) {
+        if (!active) return
+        if (name === "hop") hopAnim.restart()
+        else if (name === "bighop") { hopAnim.restart(); hop2.start() }
+        else if (name === "nod") nodAnim.restart()
+        else if (name === "wave") waveAnim.restart()
+        else if (name === "shake") shakeAnim.restart()
+        else if (name === "perk") perkAnim.restart()
+        else if (name === "blink") root.blinkNow()
+    }
+
+    // ------------------------------------------------------------------ shadow ---
+    Rectangle {
+        width: root.u * 8 * (1 - (-hopY.y) / (root.u * 6))
+        height: root.u * 0.6
+        x: sprite.x + root.u * 6 - width / 2
+        y: sprite.y + root.u * 8.25
+        color: Qt.rgba(0, 0, 0, 0.2)
+    }
+
+    // ------------------------------------------------------------------ him ---
+    Item {
+        id: sprite
+        width: root.u * 12
+        height: root.u * 8
+        x: root.u
+        y: root.u * 4.5
+        transform: [
+            Translate { id: hopY; y: 0 },
+            Translate { id: shakeX; x: 0 },
+            Scale { id: squash; origin.x: root.u * 6; origin.y: root.u * 8; xScale: 1; yScale: 1 }
+        ]
+
+        // legs (behind the body, so a lifted leg tucks under it)
+        Repeater {
+            model: [2, 4, 7, 9]
+            PixBlock {
+                u: root.u
+                id: leg
+                required property int modelData
+                required property int index
+                property real lift: 0
+                x: modelData * root.u
+                y: root.u * 6 + lift
+                width: root.u
+                height: root.u * 2
+                SequentialAnimation on lift {
+                    running: root.active && root.mood === "working"
+                    loops: Animation.Infinite
+                    PauseAnimation { duration: leg.index % 2 === 0 ? 0 : 150 }
+                    NumberAnimation { to: -root.u * 0.45; duration: 150; easing.type: Easing.OutQuad }
+                    NumberAnimation { to: 0; duration: 150; easing.type: Easing.InQuad }
+                    onRunningChanged: if (!running) leg.lift = 0
+                }
+            }
+        }
+        // arms
+        PixBlock {
+            u: root.u
+            id: armL
+            x: 0
+            y: root.u * 2 + root.armBase * root.u + root.tapL
+            width: root.u * 2 + 1
+            height: root.u * 2
+            Behavior on y { NumberAnimation { duration: 90 } }
+        }
+        PixBlock {
+            u: root.u
+            id: armR
+            x: root.u * 10 - 1
+            y: root.u * 2 + (root.mood === "thinking" ? -1.0 : root.armBase) * root.u + root.waveArm + root.tapR
+            width: root.u * 2 + 1
+            height: root.u * 2
+            Behavior on y { NumberAnimation { duration: 90 } }
+        }
+        // body
+        PixBlock {
+            u: root.u
+            id: torso
+            x: root.u * 2
+            width: root.u * 8
+            height: root.u * 6
+        }
+
+        // eyes
+        Repeater {
+            model: [3, 8]
+            Item {
+                id: eye
+                required property int modelData
+                required property int index
+                readonly property bool small: root.mood === "sorry" || (root.mood === "confused" && index === 1)
+                x: modelData * root.u + root.effLookX * root.u
+                y: root.u + root.effLookY * root.u
+                width: root.u
+                height: root.u
+                Behavior on x { NumberAnimation { duration: Theme.ms(140) } }
+                Behavior on y { NumberAnimation { duration: Theme.ms(140) } }
+
+                // open: a square; taller when listening; smaller when sorry
+                Rectangle {
+                    id: open
+                    visible: !root.happyEyes && root.mood !== "sleepy"
+                    readonly property real h: eye.small ? 0.65 : root.mood === "listening" ? 1.35 : 1.0
+                    width: root.u * (eye.small ? 0.65 : 1.0)
+                    height: root.u * h * lid.f
+                    x: (root.u - width) / 2
+                    y: root.u * (1.0 - h) + root.u * h * (1 - lid.f) / 2 + (eye.small ? root.u * 0.2 : 0)
+                    color: root.ink
+                    QtObject { id: lid; property real f: 1 }
+                }
+                // happy: a little pixel chevron ^
+                Repeater {
+                    model: root.happyEyes ? [[-0.2, 0.45], [0.3, 0.0], [0.8, 0.45]] : []
+                    Rectangle {
+                        required property var modelData
+                        x: modelData[0] * root.u
+                        y: modelData[1] * root.u
+                        width: root.u * 0.5
+                        height: root.u * 0.5
+                        color: root.ink
+                    }
+                }
+                // asleep: a flat line
+                Rectangle {
+                    visible: root.mood === "sleepy"
+                    x: -root.u * 0.1
+                    y: root.u * 0.6
+                    width: root.u * 1.2
+                    height: Math.max(2, root.u * 0.28)
+                    color: root.ink
+                }
+                SequentialAnimation {
+                    id: blinkOne
+                    NumberAnimation { target: lid; property: "f"; to: 0.12; duration: 60 }
+                    NumberAnimation { target: lid; property: "f"; to: 1; duration: 100 }
+                }
+                Connections { target: blinker; function onTriggered() { blinkOne.restart() } }
+                Connections { target: root; function onBlinkNow() { blinkOne.restart() } }
+            }
+        }
+
+        // mouth: only when he talks, listens, or laughs (he has none at rest, like the original)
+        Rectangle {
+            id: mouth
+            property bool flap: false
+            readonly property real open: root.talking ? (flap ? 0.7 : 0.25)
+                                       : root.mood === "laughing" ? 0.7
+                                       : root.mood === "listening" ? 0.45
+                                       : 0
+            visible: open > 0
+            width: root.u * (root.mood === "listening" && !root.talking ? 1 : 2)
+            height: root.u * open
+            x: root.u * 6 - width / 2 + root.effLookX * root.u
+            y: root.u * 2.35
+            color: root.ink
+            Timer {
+                interval: 110; repeat: true
+                running: root.active && root.talking
+                onTriggered: mouth.flap = !mouth.flap
+                onRunningChanged: if (!running) mouth.flap = false
+            }
+        }
+
+        // keyboard while typing
+        Item {
+            id: keyboard
+            x: root.u * 0.5
+            y: root.u * 6.4
+            width: root.u * 11
+            height: root.u * 1.3
+            opacity: root.mood === "typing" ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.ms(140) } }
+            Rectangle { anchors.fill: parent; color: "#3B4048" }
+            Rectangle { width: parent.width; height: Math.max(1, root.u * 0.15); color: "#5A616B" }
+            Row {
+                x: root.u * 0.5
+                y: root.u * 0.35
+                spacing: root.u * 0.3
+                Repeater {
+                    model: 10
+                    Rectangle { width: root.u * 0.7; height: root.u * 0.5; color: "#C9CDD2" }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- emotes ---
+    Pixel {
+        id: emoteSprite
+        unit: Math.max(2, Math.round(root.u * 0.42))
+        x: sprite.x + root.u * 9.2
+        y: sprite.y - root.u * 2
+        opacity: 0
+        rows: ({
+            "heart": [".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."],
+            "music": ["..XXXX", "..X..X", "..X..X", "..X..X", "XXX.XX", "XXX.XX"],
+            "question": [".XXX.", "X...X", "...X.", "..X..", "..X..", ".....", "..X.."],
+            "sparkle": ["..X..", ".XXX.", "XXXXX", ".XXX.", "..X.."],
+            "pencil": ["....XX", "...XXX", "..XXX.", ".XXX..", "XXX...", "X....."],
+            "zzz": ["XXXX", "..X.", ".X..", "XXXX"],
+            "bang": ["X", "X", "X", ".", "X"],
+            "sweat": [".X.", "XXX", "XXX", ".X."]
+        })[root.emote] || []
+        color: ({ "heart": "#F0566E", "music": "#7FB8F0", "question": "#F2C14E", "sparkle": "#F7D774",
+                  "pencil": "#F3F1EC", "zzz": "#B9C3F0", "bang": "#F2C14E", "sweat": "#8FD0F2" })[root.emote] || "white"
+    }
+    onEmoteChanged: if (active && emote) emoteAnim.restart()
+    ParallelAnimation {
+        id: emoteAnim
+        SequentialAnimation {
+            NumberAnimation { target: emoteSprite; property: "opacity"; from: 0; to: 1; duration: 120 }
+            PauseAnimation { duration: 850 }
+            NumberAnimation { target: emoteSprite; property: "opacity"; to: 0; duration: 380 }
+        }
+        NumberAnimation { target: emoteSprite; property: "y"; from: sprite.y - root.u * 1.2; to: sprite.y - root.u * 3.6
+                          duration: 1350; easing.type: Easing.OutCubic }
+    }
+    Timer {        // asleep: a z now and then (only while asleep, so idle costs nothing)
+        interval: 5000; repeat: true
+        running: root.active && root.mood === "sleepy"
+        onTriggered: { root.emote = ""; root.emote = "zzz" }
+    }
+
+    // ------------------------------------------------------------- moving ---
+    Timer {
+        id: blinker
+        interval: 3200 + Math.random() * 3000
+        repeat: true
+        running: root.active && !root.happyEyes && root.mood !== "sleepy"
+        onTriggered: interval = 2600 + Math.random() * 3800
+    }
+    SequentialAnimation {        // thinking: a slow bob
+        running: root.active && root.mood === "thinking"
+        loops: Animation.Infinite
+        NumberAnimation { target: hopY; property: "y"; to: -root.u * 0.3; duration: 420; easing.type: Easing.InOutSine }
+        NumberAnimation { target: hopY; property: "y"; to: 0; duration: 420; easing.type: Easing.InOutSine }
+    }
+    SequentialAnimation {        // typing: the arms tap, left then right
+        running: root.active && root.mood === "typing"
+        loops: Animation.Infinite
+        NumberAnimation { target: root; property: "tapL"; to: root.u * 0.55; duration: 90 }
+        NumberAnimation { target: root; property: "tapL"; to: 0; duration: 90 }
+        NumberAnimation { target: root; property: "tapR"; to: root.u * 0.55; duration: 90 }
+        NumberAnimation { target: root; property: "tapR"; to: 0; duration: 90 }
+        onRunningChanged: if (!running) { root.tapL = 0; root.tapR = 0 }
+    }
+    SequentialAnimation {
+        id: hopAnim
+        NumberAnimation { target: squash; property: "yScale"; to: 0.86; duration: 80; easing.type: Easing.OutQuad }
+        ParallelAnimation {
+            NumberAnimation { target: squash; property: "yScale"; to: 1.08; duration: 140 }
+            NumberAnimation { target: squash; property: "xScale"; to: 0.94; duration: 140 }
+            NumberAnimation { target: hopY; property: "y"; to: -root.u * 2.2; duration: 200; easing.type: Easing.OutQuad }
+        }
+        ParallelAnimation {
+            NumberAnimation { target: hopY; property: "y"; to: 0; duration: 210; easing.type: Easing.InQuad }
+            NumberAnimation { target: squash; property: "yScale"; to: 1.0; duration: 210 }
+            NumberAnimation { target: squash; property: "xScale"; to: 1.0; duration: 210 }
+        }
+        NumberAnimation { target: squash; property: "yScale"; to: 0.9; duration: 60 }
+        NumberAnimation { target: squash; property: "yScale"; to: 1.0; duration: 150; easing.type: Easing.OutBack }
+    }
+    Timer { id: hop2; interval: 700; onTriggered: hopAnim.restart() }
+    SequentialAnimation {
+        id: nodAnim
+        NumberAnimation { target: hopY; property: "y"; to: root.u * 0.35; duration: 80; easing.type: Easing.OutQuad }
+        NumberAnimation { target: hopY; property: "y"; to: 0; duration: 150; easing.type: Easing.OutBack }
+    }
+    SequentialAnimation {
+        id: waveAnim
+        NumberAnimation { target: root; property: "waveArm"; to: -root.u * 1.6; duration: 120; easing.type: Easing.OutQuad }
+        NumberAnimation { target: root; property: "waveArm"; to: -root.u * 0.6; duration: 140 }
+        NumberAnimation { target: root; property: "waveArm"; to: -root.u * 1.6; duration: 140 }
+        NumberAnimation { target: root; property: "waveArm"; to: -root.u * 0.6; duration: 140 }
+        NumberAnimation { target: root; property: "waveArm"; to: -root.u * 1.6; duration: 140 }
+        NumberAnimation { target: root; property: "waveArm"; to: 0; duration: 200; easing.type: Easing.OutBack }
+    }
+    SequentialAnimation {
+        id: shakeAnim
+        loops: 2
+        NumberAnimation { target: shakeX; property: "x"; to: -root.u * 0.4; duration: 60 }
+        NumberAnimation { target: shakeX; property: "x"; to: root.u * 0.4; duration: 90 }
+        NumberAnimation { target: shakeX; property: "x"; to: 0; duration: 60 }
+    }
+    SequentialAnimation {
+        id: perkAnim
+        NumberAnimation { target: hopY; property: "y"; to: -root.u * 0.7; duration: 110; easing.type: Easing.OutQuad }
+        NumberAnimation { target: hopY; property: "y"; to: 0; duration: 220; easing.type: Easing.OutBack }
+    }
+}

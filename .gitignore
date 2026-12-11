@@ -1,0 +1,14 @@
+# personal notes and local state (settings, history and logs live in %USERPROFILE%\.claudehands, not here)
+STATUS.md
+HANDOFF.md
+*.log
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+# build output goes to %USERPROFILE%\.claudehands\dist; never commit an exe
+dist/
+*.exe
+# scratch from the media scripts
+docs/media/_frames/

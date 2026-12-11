@@ -1,0 +1,11 @@
+# The speech worker (asr\asr_worker.py) runs in its own environment, so the app stays light.
+#   py -3.12 -m venv %USERPROFILE%\.claudehands\speech-venv
+#   %USERPROFILE%\.claudehands\speech-venv\Scripts\pip install -r requirements-speech.txt
+numpy>=1.26
+sounddevice>=0.4.6
+faster-whisper>=1.1
+huggingface_hub>=0.24
+# Intel GPUs (Arc, Core Ultra): Whisper large-v3-turbo on the GPU, about 0.3-0.7 s per command.
+# Leave these out on other machines; the processor (or an NVIDIA GPU) is used instead.
+openvino>=2025.0
+openvino-genai>=2025.0
