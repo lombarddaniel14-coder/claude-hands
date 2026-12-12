@@ -55,7 +55,7 @@ MEDIA = {
 
 def normalize(text: str) -> str:
     t = (text or "").lower().strip()
-    t = t.replace("’", "'")
+    t = t.replace("’", "'").replace("-", " ")
     t = re.sub(r"[.!?,;:\"]+", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
     for _ in range(3):
@@ -106,6 +106,18 @@ class FastPath:
             return [{"do": "self", "what": "show"}]
         if t in ("stop listening", "pause yourself", "pause listening"):
             return [{"do": "self", "what": "pause"}]
+        if t in ("take notes", "start taking notes", "take notes for me", "notetaker mode", "note taker mode",
+                 "switch to notetaker mode", "switch to note taker mode", "go into notetaker mode", "notes mode",
+                 "start notes", "start notetaker mode", "start note taker mode", "turn on notetaker mode"):
+            return [{"do": "notes", "what": "start"}]
+        if t in ("stop taking notes", "stop notes", "stop notetaker mode", "stop note taker mode", "end notes",
+                 "turn off notetaker mode", "you can stop taking notes"):
+            return [{"do": "notes", "what": "stop"}]
+        if t in ("give me the notes", "give me my notes", "make the notes", "make me the notes", "make my notes",
+                 "write up the notes", "type up the notes", "notes please", "make a doc of the notes",
+                 "make the notes doc", "make a doc with the notes", "put the notes in a doc", "can i have the notes",
+                 "make me a doc with the notes"):
+            return [{"do": "notes", "what": "make"}]
         if t in KEYS:
             return [{"do": "key", "keys": KEYS[t]}]
         m = re.fullmatch(r"(?:press|hit|push)\s+(?:the\s+)?(.+?)(?:\s+key)?(?:\s+(\w+)\s+times)?", t)

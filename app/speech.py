@@ -76,6 +76,8 @@ class Speech:
                 self._send({"cmd": "keep_open", "seconds": self.keep_open})
                 if self.wake[0]:
                     self._send({"cmd": "wake", "on": True, "word": self.wake[1]})
+                if getattr(self, "notes", False):
+                    self._send({"cmd": "notes", "on": True})
                 m = {"state": "ready", "engine": self.engine}
             elif m.get("error"):
                 self.state, self.note = "error", "Speech didn't start: " + str(m["error"])[:160]
@@ -125,6 +127,10 @@ class Speech:
         self.wake = (bool(on), word or "claude")
         if self.state == "ready":
             self._send({"cmd": "wake", "on": bool(on), "word": word or "claude"})
+
+    def set_notes(self, on: bool):
+        self.notes = bool(on)
+        self._send({"cmd": "notes", "on": bool(on)})
 
     def set_keep_open(self, seconds: int):
         self.keep_open = seconds

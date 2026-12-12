@@ -100,6 +100,8 @@ class Executor:
         self.history: list[tuple[float, list]] = []   # (when, undo entries) per finished job
         self.own_hwnds: set[int] = set()
         self.shot_guard = None          # set by the controller: hides the overlay around a screenshot
+        self.notes_source: dict | None = None   # set by the controller before "make the notes"
+        self.last_doc = ""
         self.dry_run = bool(os.environ.get("CLAUDEHANDS_DRY_RUN"))   # tests: describe, do not touch the screen
         self._t = threading.Thread(target=self._run, name="executor", daemon=True)
         self._t.start()
@@ -618,6 +620,34 @@ class Executor:
         self.emit(("self", job.id, what))
         self._step(job, {"hide": "Hid myself", "show": "Back!", "pause": "Stopped listening",
                          "resume": "Listening again", "quit": "Quitting"}[what], kind="self")
+
+    def _a_notes(self, job: Job, a: dict):
+        what = str(a.get("what") or "start").lower()
+        if what not in ("start", "stop", "make"):
+            what = "start"
+        self.emit(("notes", job.id, what))
+        self._step(job, {"start": "Note-taker on", "stop": "Note-taker off", "make": "Writing up your notes"}[what], kind="notes")
+
+    def _a_notes_doc(self, job: Job, a: dict):
+        """Claude's notes plus the full transcript, as a real Word document, saved and opened."""
+        from . import docx_lite
+        src = self.notes_source or {}
+        title = re.sub(r"\s+", " ", str(a.get("title") or "Notes")).strip()[:80] or "Notes"
+        folder = src.get("folder") or os.path.join(w.known_folder("Documents"), "Claude Hands Notes")
+        os.makedirs(folder, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H.%M")
+        safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title).strip(" .") or "Notes"
+        path = os.path.join(folder, f"{stamp} {safe}.docx")
+        lines = src.get("lines") or []
+        sub = src.get("subtitle") or time.strftime("%A %d %B %Y")
+        docx_lite.write(path, title, sub, str(a.get("markdown") or ""), "Full transcript", lines)
+        self.last_doc = path
+        if not self.dry_run and not os.environ.get("CLAUDEHANDS_TEST_NO_LAUNCH"):
+            try:
+                os.startfile(path)  # noqa: S606 - the document it just wrote
+            except Exception as e:  # noqa
+                paths.log(f"notes: could not open the document {e!r}")
+        self._step(job, f"Made \"{title}\"", kind="notes")
 
     def _a_undo(self, job: Job, a: dict):
         self._undo(job)

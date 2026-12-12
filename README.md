@@ -32,6 +32,7 @@ moves windows, writes for you, opens apps, presses keys, edits what you selected
 | 🪟 **Arrange windows**<br><sub>"Chrome left, Spotify right", corners, thirds, other screens, maximize, close. "Undo" puts them back.</sub> | ✍️ **Write for you**<br><sub>"Open Notepad and write a packing list". The text streams in as Claude writes it.</sub> | 🖍️ **Edit what you selected**<br><sub>"Make this more professional", "fix the spelling", "translate this".</sub> |
 | 🚀 **Open anything**<br><sub>Any installed app, any file or folder, web pages, and app links like <code>ms-settings:bluetooth</code>.</sub> | 🎹 **Keys and media**<br><sub>"New tab", "save", "press enter three times", "next song", "volume up".</sub> | 🔎 **Answer questions**<br><sub>Web search for current facts, math, and quick answers right in his bubble.</sub> |
 | 🗂️ **Find your files**<br><sub>"Open my resume": he searches your folders (read-only), then opens it.</sub> | 💻 **Check the PC**<br><sub>"How much battery do I have?", Wi-Fi, IP, disk space, through safe one-line commands.</sub> | 👀 **Look and click**<br><sub>"Click the sign-in button": he takes a screenshot, finds it, clicks it.</sub> |
+| 📝 **Take notes**<br><sub>"Take notes": glasses on, he writes down what's said. "Give me the notes": a Word doc with organized notes and the full transcript.</sub> | 🙈 **Get out of the way**<br><sub>"Close yourself" hides him until you talk to him again; "quit" closes him.</sub> | 🗑️ **Delete inside apps**<br><sub>"Delete this sticky note", "delete the selected paragraph". Never your files.</sub> |
 
 <br>
 
@@ -45,7 +46,7 @@ moves windows, writes for you, opens apps, presses keys, edits what you selected
 He **reacts while you talk**: perks up when you hold the key, raises his arms with your voice, nods at every new word, and pops a little pixel emote for what you say:<br>
 ♥ when you thank him &nbsp;·&nbsp; ♪ for music &nbsp;·&nbsp; ✎ for writing &nbsp;·&nbsp; ? for questions &nbsp;·&nbsp; 👋 for "hey"
 
-While he works he **talks in a chat bubble** (Claude writes that line itself), types on a tiny keyboard, looks at the window he's moving, hops when he's done, sweats when something fails, and dozes off after ten quiet minutes.
+While he works he **talks in a chat bubble** (Claude writes that line itself), types on a tiny keyboard, looks at the window he's moving, hops when he's done, sweats when something fails, puts on glasses to take notes, and dozes off after ten quiet minutes.
 
 He has **no app window**: drag him anywhere, click him to type, right-click for settings.
 
@@ -53,7 +54,7 @@ He has **no app window**: drag him anywhere, click him to type, right-click for 
 </tr>
 </table>
 
-<div align="center"><img src="docs/media/moods.png" width="820" alt="Twelve faces: idle, listening, thinking, working, typing, happy, love, laughing, sorry, confused, sleepy, excited"></div>
+<div align="center"><img src="docs/media/moods.png" width="860" alt="Fourteen faces: idle, listening, thinking, working, typing, happy, love, laughing, sorry, confused, sleepy, excited, taking notes, talking"></div>
 
 <br>
 
@@ -79,6 +80,7 @@ The trick: a cold `claude -p` takes 2.5 to 3.5 s to start, so Claude Hands keeps
 | Say **"Claude, …"** (wake word, off by default) | listens from across the room: made for a projector setup |
 | <kbd>Esc</kbd>, or say "stop" | stops, and drops anything queued behind it |
 | "close yourself" / "go away" | hides until you talk to him again; "quit" closes him |
+| "take notes" … "give me the notes" | note-taker mode (glasses, pen and paper), then a Word doc of the notes |
 | Drag him | stays where you put him |
 | Right-click him | Settings, wake word, size, hide-until-I-talk, pause, quit |
 
@@ -115,6 +117,7 @@ flowchart LR
 > He can type, click and open things on your PC. These limits are built in, not just suggested to the model.
 
 - **Only explicit instructions.** Push-to-talk by default. With the wake word on, speech is turned into text **on your PC** and nothing goes to Claude unless it starts with the wake word. Overheard talk gets *"Sounds like you're talking to someone else."*
+- **Note-taker mode is opt-in and visible**: he wears glasses while it's on, audio is never saved, and the transcript goes to Claude only when you ask for the notes. Many places require everyone's consent to record a conversation: tell people when you turn it on.
 - **Never deletes files.** He'll delete *inside* apps (text, a sticky note, a message you point at), but the Delete key is refused in File Explorer, and commands that delete, wipe, shut down, download, write files, change accounts or elevate are refused by a guard in the executor.
 - **Never sends, posts or buys** unless your instruction says so ("…and send it"). Never types passwords or secrets.
 - **Read-only file access for Claude**, with secrets folders blocked (`.ssh`, `.secrets`, `.aws`, `AppData`, `.env`, `*.pem`, `*credentials*`…).
@@ -182,6 +185,7 @@ Right-click him for the common ones. Everything lives in `%USERPROFILE%\.claudeh
 | `hide_idle` | `false` | Only appear while you talk to him |
 | `spotlight` | `true` | Glow around windows he moves and spots he clicks |
 | `folders` | `{}` | Extra named folders, e.g. `{"notes": "D:\\Notes"}` |
+| `notes_folder` | `Documents\Claude Hands Notes` | Where note-taker docs and transcripts are saved |
 | `speech_python` / `speech_models` | `.claudehands\speech-venv`, `.claudehands\models` | Where speech runs and keeps its models |
 
 Wake word trouble? `%USERPROFILE%\.claudehands\asr\wake.log` shows each thing the listener heard: its length, loudness, **only its first three words**, and what it decided.
@@ -191,8 +195,8 @@ Wake word trouble? `%USERPROFILE%\.claudehands\asr\wake.log` shows each thing th
 ## 🧪 Tests
 
 ```powershell
-.venv\Scripts\python test\test_app.py                 # 100 checks: parser, instant commands, every flow, in hidden windows
-.venv\Scripts\python test\eval_brain.py smart         # 27 real commands through Claude (uses your plan)
+.venv\Scripts\python test\test_app.py                 # 108 checks: parser, instant commands, every flow, in hidden windows
+.venv\Scripts\python test\eval_brain.py smart         # 29 real commands + a notes write-up through Claude (uses your plan)
 powershell -File test\make_voice_clips.ps1 -Out clips ; .venv\Scripts\python test\test_speech.py clips   # speech + wake word
 .venv\Scripts\python docs\media\make_media.py         # redraws the pictures in this README
 ```
@@ -209,6 +213,7 @@ app/
   brain.py        the warm Claude Code session       fastpath.py     instant common commands
   actions.py      the executor and its guards        winapi.py       Win32: windows, keys, typing, mouse, clipboard
   apps.py         Start menu apps, files, links      speech.py       talks to the speech worker
+  docx_lite.py    note-taker's Word documents (standard library only)
   qml/            Buddy (him), Bubble, Overlay (glow), CommandBox, Home (settings), UI/Mascot.qml
 asr/              speech worker + Whisper engine (own Python environment)
 build/            PyInstaller spec, build / install / uninstall scripts

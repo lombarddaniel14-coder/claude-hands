@@ -16,7 +16,7 @@ import UI
 //                            . . L . L . . L . L . .
 Item {
     id: root
-    property string mood: "idle"   // idle listening thinking working typing happy love excited laughing sorry confused sleepy
+    property string mood: "idle"   // idle listening thinking working typing happy love excited laughing sorry confused sleepy notes
     property real level: 0
     property real lookX: 0
     property real lookY: 0
@@ -34,11 +34,15 @@ Item {
     readonly property color ink: "#17120F"
     readonly property bool happyEyes: mood === "happy" || mood === "love" || mood === "laughing" || mood === "excited"
     readonly property real effLookX: mood === "thinking" ? -0.35 : mood === "typing" ? 0 : lookX * 0.35
-    readonly property real effLookY: mood === "thinking" ? -0.3 : mood === "typing" ? 0.3 : lookY * 0.3
+    readonly property real effLookY: mood === "thinking" ? -0.3 : mood === "typing" || mood === "notes" ? 0.3 : lookY * 0.3
+    readonly property bool taking: mood === "notes"                  // note-taker: glasses, paper and pen
+    property int paperLines: 2
+    property real penX: 0
     // how far each arm is raised (negative = up, in pixels)
     readonly property real armBase: mood === "listening" ? -0.35 - level * 1.1
                                   : mood === "excited" ? -1.2
                                   : mood === "sorry" || mood === "sleepy" ? 0.7
+                                  : mood === "notes" ? 0.9
                                   : 0
     property real waveArm: 0
     property real tapL: 0
@@ -55,6 +59,7 @@ Item {
         else if (name === "shake") shakeAnim.restart()
         else if (name === "perk") perkAnim.restart()
         else if (name === "blink") root.blinkNow()
+        else if (name === "scribble") { scribbleAnim.restart(); paperLines = paperLines >= 5 ? 1 : paperLines + 1 }
     }
 
     // ------------------------------------------------------------------ shadow ---
@@ -210,6 +215,71 @@ Item {
             }
         }
 
+        // note-taker: square pixel glasses
+        Item {
+            visible: root.taking
+            Repeater {
+                model: [3, 8]
+                Rectangle {
+                    required property int modelData
+                    x: (modelData - 0.45) * root.u
+                    y: root.u * 0.55 + root.effLookY * root.u * 0.4
+                    width: root.u * 1.9
+                    height: root.u * 1.9
+                    color: Qt.rgba(1, 1, 1, 0.14)
+                    border.width: Math.max(2, root.u * 0.3)
+                    border.color: "#1B1310"
+                }
+            }
+            Rectangle {      // the bridge
+                x: root.u * 4.4; y: root.u * 1.25 + root.effLookY * root.u * 0.4
+                width: root.u * 3.15; height: Math.max(2, root.u * 0.3); color: "#1B1310"
+            }
+            Rectangle {      // the arms of the glasses, toward his "ears"
+                x: root.u * 2.0; y: root.u * 1.05 + root.effLookY * root.u * 0.4
+                width: root.u * 0.6; height: Math.max(2, root.u * 0.3); color: "#1B1310"
+            }
+            Rectangle {
+                x: root.u * 9.4; y: root.u * 1.05 + root.effLookY * root.u * 0.4
+                width: root.u * 0.6; height: Math.max(2, root.u * 0.3); color: "#1B1310"
+            }
+        }
+
+        // note-taker: a sheet of paper held in front of him, filling up line by line
+        Item {
+            id: paper
+            visible: root.taking
+            x: root.u * 3.2
+            y: root.u * 3.3
+            width: root.u * 5.6
+            height: root.u * 3.9
+            Rectangle { x: root.u * 0.2; y: root.u * 0.2; width: parent.width; height: parent.height; color: Qt.rgba(0, 0, 0, 0.18) }
+            Rectangle { anchors.fill: parent; color: "#FBF8F1" }
+            Rectangle { width: parent.width; height: Math.max(1, root.u * 0.18); color: "#E9E1D2" }
+            Repeater {
+                model: 5
+                Rectangle {
+                    required property int index
+                    x: root.u * 0.5
+                    y: root.u * (0.7 + index * 0.62)
+                    width: index < root.paperLines ? root.u * (index % 2 ? 3.6 : 4.5) : 0
+                    height: Math.max(1, root.u * 0.22)
+                    color: "#7D8FA8"
+                    Behavior on width { NumberAnimation { duration: 260 } }
+                }
+            }
+        }
+        // and a pen in his hand
+        Pixel {
+            id: pen
+            visible: root.taking
+            unit: Math.max(2, root.u * 0.42)
+            x: root.u * 7.7 + root.penX
+            y: root.u * 4.2
+            color: "#2E5BDB"
+            rows: ["......XX", ".....XXX", "....XXX.", "...XXX..", "..XXX...", ".XXX....", "XX......", "X......."]
+        }
+
         // keyboard while typing
         Item {
             id: keyboard
@@ -330,6 +400,13 @@ Item {
         NumberAnimation { target: shakeX; property: "x"; to: -root.u * 0.4; duration: 60 }
         NumberAnimation { target: shakeX; property: "x"; to: root.u * 0.4; duration: 90 }
         NumberAnimation { target: shakeX; property: "x"; to: 0; duration: 60 }
+    }
+    SequentialAnimation {        // note-taker: the pen scribbles a new line
+        id: scribbleAnim
+        loops: 2
+        NumberAnimation { target: root; property: "penX"; to: -root.u * 0.7; duration: 90 }
+        NumberAnimation { target: root; property: "penX"; to: root.u * 0.2; duration: 110 }
+        NumberAnimation { target: root; property: "penX"; to: 0; duration: 80 }
     }
     SequentialAnimation {
         id: perkAnim

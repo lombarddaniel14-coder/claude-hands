@@ -9,6 +9,7 @@ Protocol: JSON lines both ways.
        {"cmd": "stop", "id": 7}         stop and transcribe -> {"final": "...", "id": 7}
        {"cmd": "cancel"}                stop and throw away
        {"cmd": "wake", "on": true, "word": "claude"}   listen for the wake word
+       {"cmd": "notes", "on": true}     note-taker mode: everything said is transcribed and sent as notes
        {"cmd": "keep_open", "seconds": 300}           how long the mic stays open after talking
        {"cmd": "file", "path": "x.wav", "id": 3}      transcribe a 16 kHz mono WAV (tests)
        {"cmd": "wake_file", "path": "x.wav"}          feed a WAV through the wake-word listener (tests)
@@ -21,6 +22,7 @@ Protocol: JSON lines both ways.
        {"wake": "armed"}                the wake word alone: the next thing said is the command
        {"wake": "timeout"}              armed, but nothing followed
        {"wake_cmd": "open spotify", "heard": "Claude, open Spotify."}
+       {"note": "so the midterm covers chapters 3 to 5", "at": 1765480000.0}    note-taker mode
        {"error": "..."}                 fatal, then exit
 
 Wake-word log: %USERPROFILE%\\.claudehands\\asr\\wake.log keeps the last few hundred utterances the listener
@@ -114,6 +116,7 @@ class Speech:
         self.keep_open = 300.0
         self.last_used = time.time()
         self.wake_on = False
+        self.notes_on = False
         self.wake_word = "claude"
         self.wake_q: queue.Queue = queue.Queue(maxsize=400)
         self.lvl_count = 0
@@ -171,7 +174,7 @@ class Speech:
                 self.ring[self.ring_pos:] = x[:k]
                 self.ring[:n - k] = x[k:]
             self.ring_pos = end % len(self.ring)
-        if self.wake_on and rec is None:
+        if (self.wake_on or self.notes_on) and rec is None:
             try:
                 self.wake_q.put_nowait(x)
             except queue.Full:
@@ -180,7 +183,7 @@ class Speech:
     def _housekeeping(self):
         while True:
             time.sleep(2)
-            if (self.stream is not None and self.rec is None and not self.wake_on
+            if (self.stream is not None and self.rec is None and not self.wake_on and not self.notes_on
                     and self.keep_open >= 0 and time.time() - self.last_used > self.keep_open):
                 self.close_mic()
 
@@ -255,12 +258,19 @@ class Speech:
         self.wake_on = bool(on)
         if on:
             self.open_mic()
-        else:
+        elif not self.notes_on:
             while not self.wake_q.empty():
                 try:
                     self.wake_q.get_nowait()
                 except queue.Empty:
                     break
+
+    def set_notes(self, on: bool):
+        if bool(on) != self.notes_on:
+            wlog(f"notes {'ON' if on else 'off'}")
+        self.notes_on = bool(on)
+        if on:
+            self.open_mic()
 
     def _wake_loop(self):
         """Cuts the open mic into utterances by loudness, transcribes each on this laptop, and passes on
@@ -334,12 +344,16 @@ class Speech:
         if not text:
             wlog(f"{stats}  no words ({secs:.2f}s)")
             return armed_until
-        if armed_until and time.time() <= armed_until + 1.0:
+        if armed_until and self.wake_on and time.time() <= armed_until + 1.0:
             wlog(f"{stats}  COMMAND after the wake word: \"{first_words(text)}\" ({secs:.2f}s)")
             emit({"wake_cmd": text, "heard": text})
             return 0.0
-        rest = after_wake_word(text, self.wake_word)
+        rest = after_wake_word(text, self.wake_word) if self.wake_on else None
         if rest is None:
+            if self.notes_on:                   # note-taker mode: everything that is not a command is a note
+                wlog(f"{stats}  note ({len(text.split())} words, {secs:.2f}s)")
+                emit({"note": text, "at": time.time()})
+                return armed_until
             wlog(f"{stats}  ignored, no wake word: \"{first_words(text)}\" ({secs:.2f}s)")
             return armed_until
         if rest:
@@ -442,13 +456,18 @@ def main() -> int:
                 sp.cancel()
             elif cmd == "wake":
                 sp.set_wake(bool(msg.get("on")), str(msg.get("word") or "claude"))
+            elif cmd == "notes":
+                sp.set_notes(bool(msg.get("on")))
             elif cmd == "keep_open":
                 sp.keep_open = float(msg.get("seconds", 300))
             elif cmd == "file":
                 sp.transcribe(read_wav(msg["path"]), msg.get("id"))
-            elif cmd == "wake_file":
+            elif cmd in ("wake_file", "notes_file"):
                 a = read_wav(msg["path"])
-                sp.wake_on = True
+                if cmd == "notes_file":
+                    sp.notes_on = True
+                else:
+                    sp.wake_on = True
                 for k in range(0, len(a), BLOCK):
                     sp.wake_q.put(a[k:k + BLOCK])
                     time.sleep(0.002)

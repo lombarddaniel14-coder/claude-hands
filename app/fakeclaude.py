@@ -102,6 +102,8 @@ class FakeProc:
                     self._text('{"do":"say","text":"Nothing was selected."}\n')
                 else:
                     self._text('{"do":"say","text":"Here is a cleaner version."}\n{"do":"type","text":"Could you please send me the file when you have a moment? Thank you."}\n')
+            elif text.startswith("NOTES REQUEST"):
+                self._text('Here are your notes! [happy]\n{"do":"notes_doc","title":"Project sync","markdown":"The team planned the launch.\\n## Decisions\\n- Launch on **Friday**\\n## Action items\\n- Sam sends the deck"}\n')
             elif "COMMAND:" in text and "OUTPUT:" in text:
                 if "REFUSED" in text:
                     self._text("I can't run that one. [sorry]\n")

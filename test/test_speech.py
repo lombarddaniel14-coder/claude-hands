@@ -98,6 +98,14 @@ for clip, expect in [("wake_inline", ("cmd", "open notepad")), ("wake_two_part",
     else:
         check(f"wake word ignores: {clip}", not cmds, f"{seen}")
 
+# note-taker mode: ordinary talk becomes notes; a wake-word command is still a command, not a note
+for clip, want in [("no_wake", "note"), ("mention", "note")]:
+    while not q.empty():
+        q.get_nowait()
+    send({"cmd": "wake", "on": False})
+    send({"cmd": "notes_file", "path": os.path.join(clips, clip + ".wav")})
+    got = wait(lambda m: "note" in m or "wake_cmd" in m, 14)
+    check(f"notes: {clip} becomes a note", got and "note" in got and len(got["note"].split()) >= 5, str(got))
 send({"cmd": "quit"})
 p.wait(timeout=10)
 print(f"\n{ok}/{total} passed")

@@ -31,7 +31,7 @@ from .controller import Controller  # noqa: E402
 
 APP_ID = "ClaudeHands.Desktop"
 SERVER = "claude-hands-instance"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 
 # ------------------------------------------------------------------ screens ---
@@ -156,6 +156,8 @@ class Shell:
         s = self.ctl.settings
         if self.ctl.hidden_by_voice:          # "go away": until spoken to again
             return False
+        if self.ctl.notes_on:                 # taking notes: he stays in sight, glasses on
+            return True
         if not s.get("hide_idle"):
             return True
         return self.ctl.phase != "hidden" or self.ctl.bubbleKind != "" or self.box.isVisible()
@@ -303,6 +305,9 @@ class Shell:
         a_settings = menu.addAction("Settingsâ€¦")
         a_settings.triggered.connect(lambda: bring_to_front(self.home))
         menu.addSeparator()
+        a_notes = menu.addAction("Take notes")
+        a_notes.setCheckable(True)
+        a_notes.triggered.connect(lambda _c=False: ctl.toggleNotes())
         a_wake = menu.addAction("Listen for the wake word")
         a_wake.setCheckable(True)
         a_wake.triggered.connect(lambda c: ctl.setSetting("wake", bool(c)))
@@ -328,6 +333,7 @@ class Shell:
         def sync_menu():
             s = ctl.settings
             a_wake.setChecked(bool(s.get("wake")))
+            a_notes.setChecked(bool(ctl.notes_on))
             a_pause.setChecked(bool(s.get("paused")))
             a_hide.setChecked(bool(s.get("hide_idle")))
             sizes.get(s.get("buddy_size", "m"), sizes["m"]).setChecked(True)

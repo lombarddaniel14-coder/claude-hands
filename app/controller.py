@@ -51,8 +51,15 @@ INSTANT_LINES = {
     "maximize": ["Making it big!"], "minimize": ["Tucking it away."], "restore": ["Bringing it back."],
     "close": ["Closing it."], "show_desktop": ["Clearing the screen!"], "media": ["You got it ♪", "On it ♪"],
     "key": ["Done!", "Pressed it."], "scroll": ["Scrolling!"], "undo": ["Putting it back!"],
-    "self": ["Okay!"],
+    "self": ["Okay!"], "notes": ["Okay!"],
 }
+NOTES_MAX_WORDS = 40_000      # about four hours of talking
+NOTES_PROMPT = """NOTES REQUEST: below is what was said while you were in note-taker mode ({span}, {words} words, transcribed on the PC, so expect some misheard words). Write clear, well-organized notes from it.
+Reply with your bubble line, then ONE action line:
+{{"do":"notes_doc","title":"<short title for these notes>","markdown":"<the notes in Markdown>"}}
+The notes: a 2-3 sentence summary, then ## sections for the main topics with - bullet points, then ## Action items (to-dos, deadlines, who does what) and ## Open questions, only if there are any. Keep names, numbers and dates exactly. Use only what is in the transcript; never invent facts. Do not copy the transcript: it is attached under your notes automatically.
+TRANSCRIPT:
+{transcript}"""
 SELF_LINES = {"hide": "Okay, out of your way! Hold Right Alt to bring me back.", "show": "I'm back!",
               "pause": "I'll stop listening. Right-click me to turn me back on.", "resume": "Listening again!",
               "quit": "Bye for now!"}
@@ -166,6 +173,10 @@ class Controller(QObject):
         self._fired: set[str] = set()
         self.screen_scale = 1.0
         self.hidden_by_voice = False     # "go away": hidden until you talk to him again
+        self.notes_on = False            # note-taker mode
+        self.notes: list[tuple[float, str]] = []
+        self.notes_started = 0.0
+        self.notes_txt = ""
 
         self.timer = QTimer(self)
         self.timer.setInterval(15)
@@ -220,6 +231,9 @@ class Controller(QObject):
     def _get_look(self): return list(self._look)
     def _get_buddy_size(self): return SIZES.get(self.settings.get("buddy_size", "m"), 84) * self.screen_scale
 
+    def _get_notes_on(self): return self.notes_on
+    def _get_note_count(self): return len(self.notes)
+
     def _get_mood(self):
         now = time.time()
         p = self._phase
@@ -237,6 +251,8 @@ class Controller(QObject):
             return "happy"
         if p == "error":
             return self._error_mood
+        if self.notes_on and p in ("hidden", "say", "listening") and not (p == "listening" and self.k_down):
+            return "notes"                      # glasses on, pen moving
         if p == "hidden" and now - self.last_activity > SLEEP_AFTER_S:
             return "sleepy"
         return "idle"
@@ -274,6 +290,8 @@ class Controller(QObject):
     talking = Property(bool, _get_talking, notify=talkingChanged)
     look = Property("QVariantList", _get_look, notify=changed)
     buddySize = Property(float, _get_buddy_size, notify=changed)
+    notesOn = Property(bool, _get_notes_on, notify=changed)
+    noteCount = Property(int, _get_note_count, notify=changed)
 
     # ------------------------------------------------------------ the little guy ---
     def _bubble(self, kind: str, text: str = "", reset: bool = False):
@@ -523,9 +541,15 @@ class Controller(QObject):
         self.current = job
         # Hand the work off first; the overlay catches up a frame later.
         windows = w.list_windows()
-        actions = self.fast.parse(text, windows)
+        actions = None if source == "internal" else self.fast.parse(text, windows)
         self.executor.begin(jid, windows)
-        if actions:
+        if source == "internal" and text == "__notes__":
+            job.text = "make the notes"
+            job.route = "claude"
+            job.rounds = 1
+            self.brain.ask(jid, self._notes_request())
+            text = job.text
+        elif actions:
             job.route = "instant"
             for a in actions:
                 self.executor.push(jid, a)
@@ -680,6 +704,9 @@ class Controller(QObject):
         elif m.get("wake") == "timeout":
             if self._phase == "armed":
                 self._set_phase("hidden")
+        elif "note" in m:
+            if self.notes_on and m["note"].strip():
+                self._add_note(float(m.get("at") or time.time()), m["note"].strip())
         elif "wake_cmd" in m:
             self.hidden_by_voice = False
             self._fired = set()
@@ -719,6 +746,9 @@ class Controller(QObject):
             return
         if kind == "self":
             self._self_action(ev[2])
+            return
+        if kind == "notes":
+            self._notes_action(ev[2])
             return
         jid = ev[1]
         job = self.jobs.get(jid)
@@ -803,6 +833,83 @@ class Controller(QObject):
         elif what == "quit":
             self.react.emit("wave")
             QTimer.singleShot(1600, self.quitRequested.emit)
+
+    # ------------------------------------------------------------ note-taker ---
+    def notes_folder(self) -> str:
+        return str(self.settings.get("notes_folder") or os.path.join(w.known_folder("Documents"), "Claude Hands Notes"))
+
+    @Slot()
+    def toggleNotes(self):
+        self._notes_action("stop" if self.notes_on else "start")
+
+    def _notes_action(self, what: str):
+        if what == "start":
+            if self.notes_on:
+                self._bubble("claude", f"Already taking notes ({len(self.notes)} so far).")
+                return
+            if self.speech.state != "ready":
+                self._bubble("claude", "My ears aren't ready yet, so I can't take notes. Try again in a moment.")
+                self._set_feel("sorry")
+                return
+            self.notes_on = True
+            self.notes = []
+            self.notes_started = time.time()
+            os.makedirs(self.notes_folder(), exist_ok=True)
+            self.notes_txt = os.path.join(self.notes_folder(), time.strftime("%Y-%m-%d %H.%M transcript.txt"))
+            self.speech.set_notes(True)
+            self._bubble("claude", "Glasses on, taking notes! Let everyone know I'm listening. "
+                                   "Say \"give me the notes\" when you're done.")
+            self.emoteNow.emit("pencil")
+            paths.log("notes: on")
+        elif what == "stop":
+            was = self.notes_on
+            self._notes_off()
+            self._bubble("claude", f"Stopped taking notes. {len(self.notes)} lines saved; say \"give me the notes\" for the doc."
+                         if was else "I wasn't taking notes.")
+        elif what == "make":
+            self._notes_off()
+            if not self.notes:
+                self._bubble("claude", "I haven't heard anything to take notes on yet. Say \"take notes\" first.")
+                self._set_feel("curious")
+                return
+            self.queued.append(("__notes__", "internal"))
+        self.changed.emit()
+
+    def _notes_off(self):
+        if self.notes_on:
+            self.notes_on = False
+            self.speech.set_notes(False)
+            paths.log(f"notes: off, {len(self.notes)} lines")
+
+    def _add_note(self, at: float, text: str):
+        self.notes.append((at, text))
+        try:
+            with open(self.notes_txt, "a", encoding="utf-8") as f:       # nothing is lost if the PC restarts
+                f.write(f"[{time.strftime('%H:%M:%S', time.localtime(at))}] {text}\n")
+        except Exception as e:  # noqa
+            paths.log(f"notes: could not save a line {e!r}")
+        self.react.emit("scribble")
+        if len(self.notes) % 6 == 1:
+            self.emoteNow.emit("pencil")
+        self.changed.emit()
+
+    def _notes_request(self) -> str:
+        lines = [f"[{time.strftime('%H:%M', time.localtime(at))}] {t}" for at, t in self.notes]
+        words = sum(len(t.split()) for _, t in self.notes)
+        kept = lines
+        if words > NOTES_MAX_WORDS:                 # keep the most recent part
+            kept, n = [], 0
+            for line in reversed(lines):
+                n += len(line.split())
+                if n > NOTES_MAX_WORDS:
+                    break
+                kept.insert(0, line)
+        start = time.strftime("%H:%M", time.localtime(self.notes[0][0]))
+        end = time.strftime("%H:%M", time.localtime(self.notes[-1][0]))
+        span = f"{start} to {end}, {time.strftime('%A %d %B %Y', time.localtime(self.notes[0][0]))}"
+        self.executor.notes_source = {"lines": lines, "folder": self.notes_folder(),
+                                      "subtitle": f"Notes from {span}, taken by Claude Hands"}
+        return NOTES_PROMPT.format(span=span, words=words, transcript="\n".join(kept))
 
     def _set_hidden(self, on: bool):
         self.hidden_by_voice = on

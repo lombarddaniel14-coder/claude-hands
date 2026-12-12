@@ -12,7 +12,8 @@ Window {
     readonly property var beats: [
         [0.0, "idle", "hanging out"], [1.4, "listening", "listening to you"], [3.2, "thinking", "thinking"],
         [4.6, "typing", "typing for you"], [6.2, "happy", "done!"], [7.4, "love", "thanks? aw"],
-        [8.6, "sleepy", "napping after 10 quiet minutes"], [10.4, "idle", "hanging out"]]
+        [8.6, "notes", "taking notes for you"], [10.8, "sleepy", "napping after 10 quiet minutes"],
+        [12.6, "idle", "hanging out"]]
     readonly property var beat: {
         let b = beats[0]
         for (let i = 0; i < beats.length; i++) if (t >= beats[i][0]) b = beats[i]
@@ -40,7 +41,10 @@ Window {
         if (m === "happy") { guy.react("hop"); guy.emote = ""; guy.emote = "sparkle" }
         if (m === "love") { guy.emote = ""; guy.emote = "heart" }
         if (m === "idle" && t > 1) guy.react("wave")
+        if (m === "notes") { guy.paperLines = 1; scribbler.start() }
     }
+    Timer { id: scribbler; interval: 520; repeat: true; running: false
+            onTriggered: { if (win.beat[1] !== "notes") { stop(); return } guy.react("scribble") } }
     Text {
         anchors.horizontalCenter: parent.horizontalCenter
         y: parent.height - 46

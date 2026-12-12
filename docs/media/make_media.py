@@ -64,7 +64,7 @@ def to_pil(img: QImage, scale_to_logical=True) -> Image.Image:
 
 def record(qml_file, seconds, fps, out_gif, width=None):
     eng, win, warns = load(os.path.join(HERE, qml_file))
-    frames, step = [], 1.0 / fps
+    frames, stamps, step = [], [], 1.0 / fps
     t0 = time.time()
     while True:
         t = time.time() - t0
@@ -73,32 +73,36 @@ def record(qml_file, seconds, fps, out_gif, width=None):
         win.setProperty("t", t)
         pump(0.004)
         frames.append(to_pil(win.grabWindow()).convert("RGB"))
+        stamps.append(t)
         left = step - ((time.time() - t0) - t)
         if left > 0:
             pump(left)
+    # each frame lasts as long as it really did, so the GIF plays at true speed on a busy machine too
+    stamps.append(seconds)
+    durations = [max(20, int(round((b - a) * 1000))) for a, b in zip(stamps, stamps[1:])]
     if width:
         h = round(frames[0].height * width / frames[0].width)
         frames = [f.resize((width, h), Image.LANCZOS) for f in frames]
     pal = [f.quantize(colors=128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for f in frames]
-    pal[0].save(out_gif, save_all=True, append_images=pal[1:], duration=int(1000 / fps), loop=0, optimize=True, disposal=1)
+    pal[0].save(out_gif, save_all=True, append_images=pal[1:], duration=durations, loop=0, optimize=True, disposal=1)
     print(f"{out_gif}: {len(frames)} frames, {os.path.getsize(out_gif) // 1024} KB", "warnings:", warns)
 
 
 def moods_sheet(out_png):
     moods = [("idle", ""), ("listening", "level: 0.7"), ("thinking", ""), ("working", "lookX: 1"), ("typing", ""),
              ("happy", ""), ("love", ""), ("laughing", "talking: true"), ("sorry", ""), ("confused", ""), ("sleepy", ""),
-             ("excited", "")]
+             ("excited", ""), ("notes", "paperLines: 4"), ("idle", "talking: true")]
     cells = []
     for m, extra in moods:
         cells.append(f'''Rectangle {{ width: 170; height: 190; radius: 16; color: "#161B22"; border.color: "#30363D"
             Mascot {{ anchors.horizontalCenter: parent.horizontalCenter; y: -2; s: 84; mood: "{m}"; {extra} }}
-            Text {{ anchors.horizontalCenter: parent.horizontalCenter; y: 156; text: "{m}"; color: "#C9D1D9"
+            Text {{ anchors.horizontalCenter: parent.horizontalCenter; y: 156; text: "{"talking" if "talking: true" in extra and m == "idle" else ("taking notes" if m == "notes" else m)}"; color: "#C9D1D9"
                    font.family: "Segoe UI"; font.pixelSize: 15; font.weight: Font.DemiBold }} }}''')
     qml = f'''import QtQuick
 import QtQuick.Window
 import UI
-Window {{ width: 6 * 170 + 7 * 14; height: 2 * 190 + 3 * 14; color: "#0D1117"
-    Grid {{ x: 14; y: 14; columns: 6; spacing: 14
+Window {{ width: 7 * 170 + 8 * 14; height: 2 * 190 + 3 * 14; color: "#0D1117"
+    Grid {{ x: 14; y: 14; columns: 7; spacing: 14
         {"".join(cells)} }} }}'''
     eng, win, warns = load(qml_text=qml)
     pump(0.6)
@@ -121,5 +125,5 @@ Window { width: 12 * 18 + 40; height: 8 * 18 + 40; color: "transparent"
 if __name__ == "__main__":
     logo(os.path.join(HERE, "logo.png"))
     moods_sheet(os.path.join(HERE, "moods.png"))
-    record("Hero.qml", 11.6, 15, os.path.join(HERE, "hero.gif"), width=440)
+    record("Hero.qml", 13.8, 15, os.path.join(HERE, "hero.gif"), width=440)
     record("Demo.qml", 7.6, 15, os.path.join(HERE, "demo.gif"), width=880)

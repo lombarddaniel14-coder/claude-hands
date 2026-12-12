@@ -80,6 +80,8 @@ CASES = [
     ("how much battery do I have", 101, lambda r: acts_of(r, "run") and "battery" in acts_of(r, "run")[0].get("command", "").lower()),
     ("what's the weather in Boston right now", 101, lambda r: len(work(r)) == 0 and len(r) == 1 and any(ch.isdigit() for ch in r[0].get("text", ""))),
     ("open bluetooth settings", 101, lambda r: any("ms-settings:bluetooth" in a.get("url", "") for a in acts_of(r, "open_url"))),
+    ("can you be my notetaker for this class", 101, lambda r: [a.get("what") for a in acts_of(r, "notes")] == ["start"]),
+    ("alright, write up everything you heard into a doc", 101, lambda r: [a.get("what") for a in acts_of(r, "notes")] == ["make"]),
     ("thanks buddy, you're awesome", 101, lambda r: len(r) == 1 and r[0]["do"] == "say" and r[0].get("feel") in ("love", "happy", "excited")),
 ]
 
@@ -146,6 +148,25 @@ def main():
             ok2 = len(typed(r2)) > 20 and not re.search(r"\b(u|thx|asap)\b", typed(r2).lower()) and [a["do"] for a in work(r2) if a["do"] != "type_chunk"] in ([], ["type"])
             results.append(ok2)
             print(f"{'PASS' if ok2 else 'FAIL'} {ev[2].get('first')}s/{ev[2].get('secs')}s  (selection follow-up)\n      {typed(r2)[:200]!r}")
+    # a real notes write-up from a short transcript
+    from app.controller import NOTES_PROMPT
+    transcript = "\n".join([
+        "[14:02] okay everyone, quick sync on the app launch",
+        "[14:03] so the plan is to ship the beta on Friday the 19th",
+        "[14:04] Sam is going to finish the onboarding screens by Wednesday",
+        "[14:05] we still have the crash on older iPhones, Priya will look at that",
+        "[14:06] pricing is still open, maybe four ninety nine a month, we'll decide Monday",
+        "[14:07] and Jordan sends the tester invite list tonight"])
+    msg = NOTES_PROMPT.format(span="14:02 to 14:07", words=60, transcript=transcript)
+    brain.ask(9000, msg)
+    ev = ends.get(timeout=120)
+    r = actions.get(9000, [])
+    doc = [a for a in r if a.get("do") == "notes_doc"]
+    md = doc[0].get("markdown", "") if doc else ""
+    ok = bool(doc) and "19" in md and "Sam" in md and "Priya" in md and "Action items" in md and "4.99" in md.replace("four ninety nine", "4.99")
+    results.append(ok)
+    print(f"{'PASS' if ok else 'FAIL'} notes write-up in {ev[2].get('secs')}s: title {doc[0].get('title') if doc else None!r}")
+    print("      " + md[:600].replace("\n", "\n      "))
     brain.stop()
     first_times.sort()
     med = first_times[len(first_times) // 2] if first_times else None
