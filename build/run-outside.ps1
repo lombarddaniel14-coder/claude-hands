@@ -56,7 +56,9 @@ Set-Content -Path $job -Value $lines -Encoding ascii
 $taskName = 'Claude Hands Setup'
 $action = New-ScheduledTaskAction -Execute 'C:\Windows\System32\conhost.exe' -Argument ("--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$job`"")
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds ($TimeoutSec + 60))
+# -Priority 4 (normal): a task's default, 7, is below normal, and any busy program then starves the job (and the
+# program it launches) of the processor for minutes.
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 4 -ExecutionTimeLimit (New-TimeSpan -Seconds ($TimeoutSec + 60))
 try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop } catch { }
 Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings | Out-Null
 

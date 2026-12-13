@@ -35,7 +35,28 @@ from .controller import Controller  # noqa: E402
 
 APP_ID = "ClaudeHands.Desktop"
 SERVER = "claude-hands-instance"
-VERSION = "1.5.0"
+VERSION = "1.5.1"
+
+
+def normal_priority():
+    """A copy started by a scheduled task (the installer's -Launch) runs below normal priority, and then any busy
+    program on the PC starves it: speech and replies lag by seconds. Ask Windows for normal priority."""
+    try:
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)       # its own function objects, with exact types
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.GetPriorityClass.argtypes = [wintypes.HANDLE]
+        k.GetPriorityClass.restype = wintypes.DWORD
+        k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k.SetPriorityClass.restype = wintypes.BOOL
+        h = k.GetCurrentProcess()
+        before = k.GetPriorityClass(h)
+        if before in (0x4000, 0x40):                             # below normal, idle
+            ok = k.SetPriorityClass(h, 0x20)                    # normal
+            paths.log(f"priority: was {'below normal' if before == 0x4000 else 'idle'}, "
+                      f"{'now normal' if ok else 'could not raise it'}")
+    except Exception as e:  # noqa
+        paths.log(f"priority: {e!r}")
 
 
 def install_crash_recorder():
@@ -448,6 +469,7 @@ def build(argv=None):
     os.environ["QSG_RENDER_LOOP"] = "basic"
     test_mode = bool(os.environ.get("CLAUDEHANDS_TEST"))
     install_crash_recorder()
+    normal_priority()     # before the speech worker starts: it inherits this
     gc.disable()          # cycle cleanup runs from the controller's timer, on this thread only
     start_hidden = "--tray" in argv
 
