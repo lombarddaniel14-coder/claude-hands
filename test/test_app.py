@@ -103,6 +103,33 @@ msg = turn_text("snap it", [{"hwnd": 5, "app": "Word", "title": "x" * 200, "stat
                 [{"index": 1, "x": 0, "y": 0, "w": 1920, "h": 1200, "work": (0, 0, 1920, 1128), "primary": True}], 5)
 check("turn text: numbered windows, focused, long titles cut", "FOCUSED: 1" in msg and '1 Word - "' in msg and "..." in msg and "SCREEN 1" in msg)
 
+# ================================================================ which speech program runs ===
+from app import paths as _paths  # noqa: E402
+import tempfile  # noqa: E402
+
+with tempfile.TemporaryDirectory() as _d:
+    _mine, _venv_py = os.path.join(_d, "mine.exe"), os.path.join(_d, "speech-venv", "Scripts", "python.exe")
+    _bundled = os.path.join(_d, "speech", "Claude Hands Speech.exe")
+    _old = (_paths.bundled_speech, _paths.speech_python, os.environ.pop("CLAUDEHANDS_SPEECH_PYTHON", None))
+    _paths.bundled_speech = lambda: _bundled
+    _paths.speech_python = lambda s=None: (s or {}).get("speech_python") or _venv_py
+    try:
+        _none = _paths.speech_command({})
+        for f in (_bundled, _venv_py, _mine):
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            open(f, "w").close()
+        _pkg = _paths.speech_command({})
+        _own = _paths.speech_command({"speech_python": _mine})
+        _gone = _paths.speech_command({"speech_python": os.path.join(_d, "nope.exe")})
+    finally:
+        _paths.bundled_speech, _paths.speech_python = _old[0], _old[1]
+        if _old[2]:
+            os.environ["CLAUDEHANDS_SPEECH_PYTHON"] = _old[2]
+check("speech: off when there's nothing to run", _none is None, str(_none))
+check("speech: the packaged worker before the default environment", _pkg == [_bundled], str(_pkg))
+check("speech: your own environment (settings) first", bool(_own) and _own[0] == _mine and _own[-1].endswith("asr_worker.py"), str(_own))
+check("speech: a missing setting falls back to the packaged worker", _gone == [_bundled], str(_gone))
+
 # ================================================================ apps + fast path ===
 from app.apps import Apps  # noqa: E402
 from app.fastpath import FastPath, is_cancel, normalize  # noqa: E402

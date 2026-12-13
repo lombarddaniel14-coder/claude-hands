@@ -9,12 +9,13 @@
 Hold <kbd>Right Alt</kbd>, say what you want, let go. He answers in a chat bubble and gets to work:
 moves windows, writes for you, opens apps, presses keys, edits what you selected. On your Claude subscription.
 
+[![Latest release](https://img.shields.io/github/v/release/lombarddaniel14-coder/claude-hands?label=download&color=E8865F)](https://github.com/lombarddaniel14-coder/claude-hands/releases/latest)
 [![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows11&logoColor=white)](#-getting-started)
 [![Runs on Claude Code](https://img.shields.io/badge/runs%20on-Claude%20Code-D97757)](#-how-it-works)
 [![Whisper on device](https://img.shields.io/badge/speech-Whisper%2C%20on%20device-7C3AED)](#-getting-started)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-**[Get started](#-getting-started)** &nbsp;·&nbsp; [What he can do](#-what-he-can-do) &nbsp;·&nbsp; [Safety](#️-safety) &nbsp;·&nbsp; [How it works](#-how-it-works)
+**[Download for Windows](https://github.com/lombarddaniel14-coder/claude-hands/releases/latest)** &nbsp;·&nbsp; [Get started](#-getting-started) &nbsp;·&nbsp; [What he can do](#-what-he-can-do) &nbsp;·&nbsp; [Safety](#️-safety) &nbsp;·&nbsp; [How it works](#-how-it-works)
 
 </div>
 
@@ -144,7 +145,22 @@ flowchart LR
 
 ## 🚀 Getting started
 
-**You need:** Windows 10 or 11 · Python 3.12 · [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and signed in to a Claude Pro or Max plan (`claude auth login`).
+**You need:** Windows 10 or 11 · [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and signed in to a Claude Pro or Max plan (`claude auth login`).
+
+### Install (no Python needed)
+
+1. Download **`ClaudeHands-1.7.0-Setup.exe`** (171 MB) from the [latest release](https://github.com/lombarddaniel14-coder/claude-hands/releases/latest).
+2. Run it. It installs for you only, no admin needed, with a Start menu and a Desktop shortcut.
+   It isn't code-signed yet, so Windows may say it's from an unknown publisher: **More info ▸ Run anyway**.
+3. He appears in the bottom-right corner and says hi. Tap <kbd>Right Alt</kbd> to type, hold it to talk.
+
+Speech is built in and runs on your PC. The first time he starts, he downloads a Whisper model in the background
+(about 150 MB, or about 800 MB on an Intel GPU, which is the fast one). Uninstall from Settings ▸ Apps; your settings
+stay in `%USERPROFILE%\.claudehands`. Running Setup again updates him in place.
+
+### From source
+
+You'll also need Python 3.12.
 
 ```powershell
 git clone https://github.com/lombarddaniel14-coder/claude-hands.git
@@ -157,10 +173,10 @@ py -3.12 -m venv .venv
 He appears in the bottom-right corner and says hi. Tap <kbd>Right Alt</kbd> to type a first command.
 
 <details>
-<summary><b>🎙️ Speech</b> (optional: talking instead of typing)</summary>
+<summary><b>🎙️ Speech from source</b> (optional: talking instead of typing)</summary>
 <br>
 
-The speech worker runs in its own Python environment so the app stays light:
+From source, the speech worker runs in its own Python environment so the app stays light:
 
 ```powershell
 py -3.12 -m venv $env:USERPROFILE\.claudehands\speech-venv
@@ -173,15 +189,16 @@ Already have a Whisper environment? Point `speech_python` and `speech_models` at
 </details>
 
 <details>
-<summary><b>📦 Build a real installable app</b> (exe, Start menu, Settings ▸ Apps)</summary>
+<summary><b>📦 Build the installable app, or the Setup</b> (exe, Start menu, Settings ▸ Apps)</summary>
 <br>
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build\build.ps1      # PyInstaller + a self-test of the packaged exe
-powershell -ExecutionPolicy Bypass -File build\install.ps1 -Launch
+powershell -ExecutionPolicy Bypass -File build\build.ps1          # the app + its packaged speech worker, self-tested
+powershell -ExecutionPolicy Bypass -File build\install.ps1 -Launch # install that build on this PC
+powershell -ExecutionPolicy Bypass -File build\make_release.ps1   # or: one Setup.exe, the file a release offers
 ```
 
-Installs to `%LOCALAPPDATA%\Programs\Claude Hands` with Desktop and Start menu shortcuts and an uninstall entry. Settings and history stay in `%USERPROFILE%\.claudehands`.
+The speech worker is packaged from a speech environment (the speech setup above) of the same Python version; `build.ps1 -NoSpeech` skips it. Installs go to `%LOCALAPPDATA%\Programs\Claude Hands` with Desktop and Start menu shortcuts and an uninstall entry. Settings and history stay in `%USERPROFILE%\.claudehands`.
 </details>
 
 <br>
@@ -215,7 +232,7 @@ Wake word trouble? `%USERPROFILE%\.claudehands\asr\wake.log` shows each thing th
 ## 🧪 Tests
 
 ```powershell
-.venv\Scripts\python test\test_app.py                 # 141 checks: parser, instant commands, every flow and mode, in hidden windows
+.venv\Scripts\python test\test_app.py                 # 145 checks: parser, instant commands, every flow and mode, in hidden windows
 .venv\Scripts\python test\eval_brain.py smart         # 29 real commands + a notes write-up through Claude (uses your plan)
 powershell -File test\make_voice_clips.ps1 -Out clips ; .venv\Scripts\python test\test_speech.py clips   # speech + wake word
 .venv\Scripts\python docs\media\make_media.py         # redraws the pictures in this README
@@ -241,7 +258,7 @@ app/
   qml/            Buddy (him), Bubble, Overlay (glow), CommandBox, Home (settings), UI/Mascot.qml,
                   UI/CharacterSprite.qml, UI/TimerBoard.qml, UI/Magnifier.qml
 asr/              speech worker + Whisper engine (own Python environment)
-build/            PyInstaller spec, build / install / uninstall scripts
+build/            PyInstaller specs (app, speech worker, Setup), build / release / install / uninstall scripts
 docs/media/       the pictures and video above, and the scripts that draw them (Promo.qml is the video's scene)
 test/             stress test, real-Claude eval, speech tests
 ```

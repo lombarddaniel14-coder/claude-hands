@@ -68,6 +68,28 @@ def speech_python(settings: dict | None = None) -> str:
     return p or os.path.join(home(), "speech-venv", "Scripts", "python.exe")
 
 
+def bundled_speech() -> str:
+    """The speech worker as its own program: a release (the Setup) ships it in speech\\ beside the
+    exe, so speech works with no Python installed."""
+    return os.path.join(install_dir(), "speech", "Claude Hands Speech.exe")
+
+
+def speech_command(settings: dict | None = None) -> list[str] | None:
+    """How to start the speech worker, or None when there is no way (speech stays off).
+    A Python speech environment set in settings comes first, then the packaged worker, then the
+    default environment (%USERPROFILE%\\.claudehands\\speech-venv)."""
+    script = asr_script()
+    chosen = os.environ.get("CLAUDEHANDS_SPEECH_PYTHON") or (settings or {}).get("speech_python")
+    if chosen and os.path.isfile(chosen) and os.path.isfile(script):
+        return [chosen, "-u", script]
+    if os.path.isfile(bundled_speech()):
+        return [bundled_speech()]
+    py = speech_python(settings)
+    if os.path.isfile(py) and os.path.isfile(script):
+        return [py, "-u", script]
+    return None
+
+
 def speech_models(settings: dict | None = None) -> str:
     """Where speech models are kept (and downloaded to the first time)."""
     p = os.environ.get("CLAUDEHANDS_SPEECH_MODELS") or (settings or {}).get("speech_models")

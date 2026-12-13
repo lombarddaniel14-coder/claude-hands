@@ -35,7 +35,7 @@ from .controller import Controller  # noqa: E402
 
 APP_ID = "ClaudeHands.Desktop"
 SERVER = "claude-hands-instance"
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 
 
 def normal_priority():

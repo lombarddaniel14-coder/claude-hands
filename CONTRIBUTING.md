@@ -9,7 +9,7 @@ Follow [Getting started](README.md#-getting-started) in the README. Speech is op
 ## Before you open a pull request
 
 ```powershell
-.venv\Scripts\python test\test_app.py        # 141 checks, in hidden windows; all of them should pass
+.venv\Scripts\python test\test_app.py        # 145 checks, in hidden windows; all of them should pass
 ```
 
 - **Add a check** to `test/test_app.py` for anything you add or fix. The tests run the real controller and executor with a fake Claude (`app/fakeclaude.py`), so they don't use your plan.

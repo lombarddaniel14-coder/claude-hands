@@ -413,7 +413,37 @@ def read_wav(path: str):
     return a.astype(np.float32)
 
 
+def check() -> int:
+    """--check: can this build load everything speech needs? (No model, no microphone.) One JSON line on stdout."""
+    out = {"ok": False}
+    try:
+        import engine
+        engine._stub_pyav()
+        import numpy  # noqa: F401
+        import sounddevice
+        out["mics"] = sum(1 for d in sounddevice.query_devices() if d.get("max_input_channels", 0) > 0)
+        import ctranslate2
+        out["cpu"] = "ctranslate2 " + ctranslate2.__version__
+        from faster_whisper import WhisperModel  # noqa: F401
+        from faster_whisper.vad import get_speech_timestamps, VadOptions
+        get_speech_timestamps(numpy.zeros(16000, numpy.float32), VadOptions())
+        out["vad"] = True
+        try:
+            import openvino
+            import openvino_genai  # noqa: F401
+            out["gpu"] = openvino.Core().available_devices
+        except Exception as e:  # noqa
+            out["gpu"] = f"unavailable: {type(e).__name__}: {e}"
+        out["ok"] = True
+    except Exception as e:  # noqa
+        out["error"] = f"{type(e).__name__}: {e}"
+    emit(out)
+    return 0 if out["ok"] else 1
+
+
 def main() -> int:
+    if "--check" in sys.argv:
+        return check()
     try:
         from engine import load_engine
         t = time.perf_counter()

@@ -160,7 +160,8 @@ def account() -> dict:
     """{"ok", "plan", "message"}: is Claude Code installed and signed in to a claude.ai plan?"""
     exe = find_claude()
     if not exe:
-        return {"ok": False, "plan": "", "message": "Claude Code isn't installed on this computer."}
+        return {"ok": False, "plan": "", "message": "Claude Code isn't installed on this computer. Get it from "
+                "docs.claude.com/en/docs/claude-code, then run  claude auth login  once."}
     if os.environ.get("CLAUDEHANDS_FAKE_CLAUDE"):
         return {"ok": True, "plan": "test", "message": "Test mode"}
     try:

@@ -31,7 +31,7 @@ if ($running.Count -gt 0) {
     if (Test-Path $exe) { Start-Process -FilePath $exe -ArgumentList '--quit' -Wait }
     $deadline = (Get-Date).AddSeconds(8)
     while ((Get-Process -Name 'Claude Hands' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
-    Get-Process -Name 'Claude Hands' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name 'Claude Hands', 'Claude Hands Speech' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 400
 }
 

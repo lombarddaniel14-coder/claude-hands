@@ -32,7 +32,7 @@ class Speech:
         self.keep_open = 300
 
     def available(self) -> bool:
-        return os.path.isfile(paths.speech_python(self.settings)) and os.path.isfile(paths.asr_script())
+        return paths.speech_command(self.settings) is not None
 
     def start(self):
         if os.environ.get("CLAUDEHANDS_NO_SPEECH"):
@@ -51,7 +51,7 @@ class Speech:
         env.pop("PYTHONHOME", None)
         env.pop("PYTHONPATH", None)
         try:
-            self.proc = subprocess.Popen([paths.speech_python(self.settings), "-u", paths.asr_script()], stdin=subprocess.PIPE,
+            self.proc = subprocess.Popen(paths.speech_command(self.settings) or [], stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
                                          creationflags=NO_WINDOW, cwd=paths.home())
         except Exception as e:  # noqa

@@ -8,10 +8,12 @@
 # ASCII only (Windows PowerShell 5.1 reads a BOM-less file as ANSI).
 
 $ErrorActionPreference = 'Continue'
-$dest = Join-Path $env:LOCALAPPDATA 'Programs\Claude Hands'
+# the folder this script sits in (install.ps1 and the Setup both put it there)
+$dest = $PSScriptRoot
+if (-not (Test-Path (Join-Path $dest 'Claude Hands.exe'))) { $dest = Join-Path $env:LOCALAPPDATA 'Programs\Claude Hands' }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeHands'
 
-Get-Process -Name 'Claude Hands' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process -Name 'Claude Hands', 'Claude Hands Speech' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 
 foreach ($lnk in @((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Claude Hands.lnk'),
