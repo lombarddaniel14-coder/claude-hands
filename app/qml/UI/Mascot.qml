@@ -24,9 +24,13 @@ Item {
     property real s: 84            // body width in px (8 pixels)
     property bool active: true     // false while hidden: no animation runs
     property string emote: ""      // heart music question sweat sparkle pencil zzz bang
+    property var skin: null        // a character made from your own pictures (character.json); null = him
+    readonly property bool isChar: !!skin
+    readonly property bool claudeOn: active && !isChar
+    readonly property Item chara: charLoader.item
     readonly property real u: Math.max(3, Math.round(s / 10.5))  // one pixel, in whole screen pixels so edges stay crisp (Medium: 8 px)
-    width: u * 14
-    height: u * 14
+    width: isChar && chara ? chara.width : u * 14
+    height: isChar && chara ? chara.height : u * 14
 
     readonly property color coral: "#EE6D50"
     readonly property color coralHi: "#F6896E"
@@ -52,6 +56,7 @@ Item {
 
     function react(name) {
         if (!active) return
+        if (isChar) { if (chara) chara.react(name); return }
         if (name === "hop") hopAnim.restart()
         else if (name === "bighop") { hopAnim.restart(); hop2.start() }
         else if (name === "nod") nodAnim.restart()
@@ -62,8 +67,25 @@ Item {
         else if (name === "scribble") { scribbleAnim.restart(); paperLines = paperLines >= 5 ? 1 : paperLines + 1 }
     }
 
+    // ------------------------------------------------------------- a character ---
+    Loader {
+        id: charLoader
+        active: root.isChar
+        sourceComponent: CharacterSprite {
+            skin: root.skin
+            s: root.s
+            mood: root.mood
+            level: root.level
+            lookX: root.lookX
+            lookY: root.lookY
+            talking: root.talking
+            active: root.active
+        }
+    }
+
     // ------------------------------------------------------------------ shadow ---
     Rectangle {
+        visible: !root.isChar
         width: root.u * 8 * (1 - (-hopY.y) / (root.u * 6))
         height: root.u * 0.6
         x: sprite.x + root.u * 6 - width / 2
@@ -74,6 +96,7 @@ Item {
     // ------------------------------------------------------------------ him ---
     Item {
         id: sprite
+        visible: !root.isChar
         width: root.u * 12
         height: root.u * 8
         x: root.u
@@ -98,7 +121,7 @@ Item {
                 width: root.u
                 height: root.u * 2
                 SequentialAnimation on lift {
-                    running: root.active && root.mood === "working"
+                    running: root.claudeOn && root.mood === "working"
                     loops: Animation.Infinite
                     PauseAnimation { duration: leg.index % 2 === 0 ? 0 : 150 }
                     NumberAnimation { to: -root.u * 0.45; duration: 150; easing.type: Easing.OutQuad }
@@ -209,7 +232,7 @@ Item {
             color: root.ink
             Timer {
                 interval: 110; repeat: true
-                running: root.active && root.talking
+                running: root.claudeOn && root.talking
                 onTriggered: mouth.flap = !mouth.flap
                 onRunningChanged: if (!running) mouth.flap = false
             }
@@ -304,11 +327,13 @@ Item {
     }
 
     // ------------------------------------------------------------- emotes ---
+    readonly property real emoteY0: isChar && chara ? chara.emoteY + chara.u : sprite.y - root.u * 1.2
+    readonly property real emoteY1: isChar && chara ? chara.emoteY - chara.u * 2 : sprite.y - root.u * 3.6
     Pixel {
         id: emoteSprite
-        unit: Math.max(2, Math.round(root.u * 0.42))
-        x: sprite.x + root.u * 9.2
-        y: sprite.y - root.u * 2
+        unit: root.isChar && root.chara ? Math.max(2, Math.round(root.chara.u * 0.8)) : Math.max(2, Math.round(root.u * 0.42))
+        x: root.isChar && root.chara ? root.chara.emoteX : sprite.x + root.u * 9.2
+        y: root.emoteY1
         opacity: 0
         rows: ({
             "heart": [".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."],
@@ -331,7 +356,7 @@ Item {
             PauseAnimation { duration: 850 }
             NumberAnimation { target: emoteSprite; property: "opacity"; to: 0; duration: 380 }
         }
-        NumberAnimation { target: emoteSprite; property: "y"; from: sprite.y - root.u * 1.2; to: sprite.y - root.u * 3.6
+        NumberAnimation { target: emoteSprite; property: "y"; from: root.emoteY0; to: root.emoteY1
                           duration: 1350; easing.type: Easing.OutCubic }
     }
     Timer {        // asleep: a z now and then (only while asleep, so idle costs nothing)
@@ -345,17 +370,17 @@ Item {
         id: blinker
         interval: 3200 + Math.random() * 3000
         repeat: true
-        running: root.active && !root.happyEyes && root.mood !== "sleepy"
+        running: root.claudeOn && !root.happyEyes && root.mood !== "sleepy"
         onTriggered: interval = 2600 + Math.random() * 3800
     }
     SequentialAnimation {        // thinking: a slow bob
-        running: root.active && root.mood === "thinking"
+        running: root.claudeOn && root.mood === "thinking"
         loops: Animation.Infinite
         NumberAnimation { target: hopY; property: "y"; to: -root.u * 0.3; duration: 420; easing.type: Easing.InOutSine }
         NumberAnimation { target: hopY; property: "y"; to: 0; duration: 420; easing.type: Easing.InOutSine }
     }
     SequentialAnimation {        // typing: the arms tap, left then right
-        running: root.active && root.mood === "typing"
+        running: root.claudeOn && root.mood === "typing"
         loops: Animation.Infinite
         NumberAnimation { target: root; property: "tapL"; to: root.u * 0.55; duration: 90 }
         NumberAnimation { target: root; property: "tapL"; to: 0; duration: 90 }

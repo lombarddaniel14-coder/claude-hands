@@ -23,7 +23,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-from . import paths
+from . import characters, paths
 from . import winapi as w
 from .actions import Executor
 from .apps import Apps
@@ -40,6 +40,7 @@ DEFAULTS = {
     "model": "smart", "talk_key": "ralt", "wake": False, "wake_word": "claude", "spotlight": True,
     "start_with_windows": False, "keep_mic_open_s": 300, "paused": False, "told_tray": False,
     "buddy_size": "m", "hide_idle": False, "buddy_pos": None, "greeted": False,
+    "character": "",      # "" = the Claude guy; otherwise a folder in .claudehands\characters
 }
 SIZES = {"s": 64, "m": 84, "l": 112}
 SLEEP_AFTER_S = 10 * 60   # he dozes off after ten quiet minutes, and wakes when you talk
@@ -117,6 +118,7 @@ class Controller(QObject):
     bubbleReset = Signal()       # a new command: clear the steps in his bubble
     menuRequested = Signal()
     talkingChanged = Signal()    # its own signal: the bubble flips it many times a second while writing
+    characterChanged = Signal()
     quitRequested = Signal()
 
     def __init__(self, test_mode: bool = False):
@@ -124,6 +126,7 @@ class Controller(QObject):
         self.test_mode = test_mode
         self.settings = dict(DEFAULTS)
         self.settings.update(paths.load_json(paths.settings_path(), {}))
+        self._load_character()
         self.events: queue.Queue = queue.Queue()
         self._lock = threading.RLock()
         self.apps = Apps()
@@ -241,6 +244,14 @@ class Controller(QObject):
     def _get_look(self): return list(self._look)
     def _get_buddy_size(self): return SIZES.get(self.settings.get("buddy_size", "m"), 84) * self.screen_scale
 
+    def _load_character(self):
+        self.character = characters.load(str(self.settings.get("character") or ""))
+        self._char_json = json.dumps(self.character) if self.character else ""
+        self._char_list = [{"value": "", "label": "Claude"}] + characters.all_characters()
+
+    def _get_character_json(self): return self._char_json
+    def _get_character_list(self): return self._char_list
+
     def _get_notes_on(self): return self.notes_on
     def _get_note_count(self): return len(self.notes)
 
@@ -302,6 +313,8 @@ class Controller(QObject):
     buddySize = Property(float, _get_buddy_size, notify=changed)
     notesOn = Property(bool, _get_notes_on, notify=changed)
     noteCount = Property(int, _get_note_count, notify=changed)
+    characterJson = Property(str, _get_character_json, notify=characterChanged)    # a string: the safest hand-off
+    characterList = Property("QVariantList", _get_character_list, notify=characterChanged)
 
     # ------------------------------------------------------------ the little guy ---
     def _bubble(self, kind: str, text: str = "", reset: bool = False):
@@ -413,6 +426,10 @@ class Controller(QObject):
             set_autostart(bool(value))
         elif key == "keep_mic_open_s":
             self.speech.set_keep_open(int(value))
+        elif key == "character":
+            self._load_character()
+            self.characterChanged.emit()
+            self.later(0.4, lambda: self.react.emit("wave"))
         self.changed.emit()
 
     def save_position(self, pos: dict):

@@ -1,6 +1,8 @@
-"""Draws the little guy in every mood onto one picture, for a design check. Hidden window, nothing on screen.
+r"""Draws the little guy in every mood onto one picture, for a design check. Hidden window, nothing on screen.
 
-    python test/render_mascot.py <out.png> [size]
+    python test/render_mascot.py <out.png> [size] [character id]
+
+With a character id (a folder in %USERPROFILE%\.claudehands\characters), draws that character instead.
 """
 import os
 import sys
@@ -18,23 +20,31 @@ from PySide6.QtQuick import QQuickWindow  # noqa: E402,F401  (so root windows co
 
 out = sys.argv[1]
 size = int(sys.argv[2]) if len(sys.argv) > 2 else 84
+skin = "null"
+if len(sys.argv) > 3:
+    import json
+    from app import characters
+    spec = characters.load(sys.argv[3])
+    if not spec:
+        print("no such character", sys.argv[3]); sys.exit(1)
+    skin = json.dumps(spec)
 moods = [("idle", {}), ("listening", {"level": 0.7}), ("thinking", {}), ("working", {"lookX": 1, "lookY": -0.3}),
          ("typing", {}), ("talking", {"talking": True}), ("happy", {}), ("love", {}), ("laughing", {}),
-         ("sorry", {}), ("confused", {}), ("sleepy", {})]
+         ("sorry", {}), ("confused", {}), ("sleepy", {}), ("notes", {}), ("excited", {})]
 items = []
 for i, (m, props) in enumerate(moods):
     extra = "; ".join(f"{k}: {str(v).lower() if isinstance(v, bool) else v}" for k, v in props.items())
     mood = "idle" if m == "talking" else m
     items.append(f'''Column {{ spacing: 4
         Rectangle {{ width: {size * 1.7}; height: {size * 2.0}; radius: 14; color: {"'#E6E8EC'" if i % 2 else "'#1B1E23'"}
-            Mascot {{ anchors.centerIn: parent; s: {size}; mood: "{mood}"; {extra} }} }}
+            Mascot {{ anchors.centerIn: parent; s: {size}; mood: "{mood}"; skin: {skin}; {extra} }} }}
         Text {{ text: "{m}"; color: "white"; font.pixelSize: 14; anchors.horizontalCenter: parent.horizontalCenter }} }}''')
 qml = f'''import QtQuick
 import QtQuick.Window
 import UI
 Window {{
-    width: {int(size * 1.7 * 6 + 70)}; height: {int((size * 2.0 + 24) * 2 + 30)}; color: "#0E0F12"
-    Grid {{ x: 10; y: 10; columns: 6; spacing: 10
+    width: {int(size * 1.7 * 7 + 80)}; height: {int((size * 2.0 + 24) * 2 + 30)}; color: "#0E0F12"
+    Grid {{ x: 10; y: 10; columns: 7; spacing: 10
         {"".join(items)}
     }}
 }}'''

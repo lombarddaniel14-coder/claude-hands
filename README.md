@@ -50,6 +50,8 @@ While he works he **talks in a chat bubble** (Claude writes that line itself), t
 
 He has **no app window**: drag him anywhere, click him to type, right-click for settings.
 
+Rather have **your own pixel character**? Draw one from a picture and he steps aside for her: same moods, blinks, a mouth that moves when she talks. See [docs/characters.md](docs/characters.md). Characters stay on your PC.
+
 </td>
 </tr>
 </table>
@@ -183,6 +185,7 @@ Right-click him for the common ones. Everything lives in `%USERPROFILE%\.claudeh
 | `model` | `"smart"` | `smart` (Sonnet) or `fast` (Haiku) |
 | `buddy_size` | `"m"` | `s`, `m` or `l` (he also scales up on big screens) |
 | `hide_idle` | `false` | Only appear while you talk to him |
+| `character` | `""` | `""` for him, or the folder name of [your own character](docs/characters.md) |
 | `spotlight` | `true` | Glow around windows he moves and spots he clicks |
 | `folders` | `{}` | Extra named folders, e.g. `{"notes": "D:\\Notes"}` |
 | `notes_folder` | `Documents\Claude Hands Notes` | Where note-taker docs and transcripts are saved |
@@ -216,7 +219,8 @@ app/
   actions.py      the executor and its guards        winapi.py       Win32: windows, keys, typing, mouse, clipboard
   apps.py         Start menu apps, files, links      speech.py       talks to the speech worker
   docx_lite.py    note-taker's Word documents (standard library only)
-  qml/            Buddy (him), Bubble, Overlay (glow), CommandBox, Home (settings), UI/Mascot.qml
+  characters.py   your own pixel characters (docs/characters.md)
+  qml/            Buddy (him), Bubble, Overlay (glow), CommandBox, Home (settings), UI/Mascot.qml, UI/CharacterSprite.qml
 asr/              speech worker + Whisper engine (own Python environment)
 build/            PyInstaller spec, build / install / uninstall scripts
 docs/media/       the pictures above, and the script that draws them

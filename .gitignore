@@ -12,3 +12,6 @@ dist/
 *.exe
 # scratch from the media scripts
 docs/media/_frames/
+
+# your own characters (made from your pictures): never published
+private/

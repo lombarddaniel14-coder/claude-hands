@@ -28,13 +28,15 @@ Window {
         id: guy
         objectName: "mascot"
         s: ctl.buddySize
+        skin: ctl.characterJson ? JSON.parse(ctl.characterJson) : null
         active: win.visible
         mood: ctl.mood
         level: ctl.level
         talking: ctl.talking
         lookX: ctl.look[0]
         lookY: ctl.look[1]
-        scale: hit.pressed && !win.dragging ? 0.94 : hit.containsMouse ? 1.04 : 1.0
+        // (a pixel character keeps its size: scaling it would blur its pixels)
+        scale: guy.isChar ? 1.0 : hit.pressed && !win.dragging ? 0.94 : hit.containsMouse ? 1.04 : 1.0
         transformOrigin: Item.Bottom
         Behavior on scale { NumberAnimation { duration: Theme.ms(140); easing.type: Easing.OutBack } }
     }

@@ -35,7 +35,7 @@ from .controller import Controller  # noqa: E402
 
 APP_ID = "ClaudeHands.Desktop"
 SERVER = "claude-hands-instance"
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 
 
 def install_crash_recorder():
@@ -317,6 +317,29 @@ class Shell:
         self.sync()
 
     # ------------------------------------------------------------------ menu ---
+    def icon(self) -> QIcon:
+        """Her picture when a character is on, else the program's own icon."""
+        c = self.ctl.character or {}
+        return QIcon(c.get("icon_png") or c.get("icon_ico") or os.path.join(paths.app_dir(), "assets", "icon.ico"))
+
+    def sync_shortcut_icons(self):
+        """Points the Desktop and Start-menu shortcuts at the character's icon (or back at the program's).
+        Only for the installed program, never from tests or a source checkout."""
+        if self.test_mode or not getattr(sys, "frozen", False):
+            return
+        exe = sys.executable
+        ico = (self.ctl.character or {}).get("icon_ico") or ""
+        loc = (ico if ico and os.path.isfile(ico) else exe) + ",0"
+        q = lambda s: s.replace("'", "''")   # noqa: E731
+        ps = ("$sh = New-Object -ComObject WScript.Shell; "
+              "foreach ($f in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) { "
+              "$p = Join-Path $f 'Claude Hands.lnk'; if (Test-Path -LiteralPath $p) { $s = $sh.CreateShortcut($p); "
+              f"if ($s.TargetPath -ieq '{q(exe)}' -and $s.IconLocation -ne '{q(loc)}') {{ "
+              f"$s.IconLocation = '{q(loc)}'; $s.Save(); 'icon set: ' + $p }} }} }}")
+        from .actions import run_powershell
+        threading.Thread(target=lambda: paths.log("shortcuts: " + run_powershell(ps)[:300]), daemon=True,
+                         name="shortcut-icons").start()
+
     def build_menu(self, quit_fn) -> QMenu:
         ctl = self.ctl
         menu = QMenu()
@@ -338,6 +361,20 @@ class Shell:
             group.addAction(a)
             a.triggered.connect(lambda _c=False, k=key: ctl.setSetting("buddy_size", k))
             sizes[key] = a
+        char_menu = menu.addMenu("Character")
+        char_group = QActionGroup(char_menu)
+
+        def fill_characters():
+            char_menu.clear()
+            current = str(ctl.settings.get("character") or "")
+            for opt in ctl.characterList:
+                a = char_menu.addAction(opt["label"])
+                a.setCheckable(True)
+                a.setChecked(opt["value"] == current)
+                char_group.addAction(a)
+                a.triggered.connect(lambda _c=False, v=opt["value"]: ctl.setSetting("character", v))
+
+        char_menu.aboutToShow.connect(fill_characters)
         a_hide = menu.addAction("Hide him until I talk")
         a_hide.setCheckable(True)
         a_hide.triggered.connect(lambda c: ctl.setSetting("hide_idle", bool(c)))
@@ -463,9 +500,18 @@ def build(argv=None):
         app.quit()
 
     tray = server = None
+    app.setWindowIcon(shell.icon())
     if not test_mode:
         menu = shell.build_menu(really_quit)
-        tray = QSystemTrayIcon(icon)
+        tray = QSystemTrayIcon(shell.icon())
+
+        def on_character():
+            app.setWindowIcon(shell.icon())
+            tray.setIcon(shell.icon())
+            shell.sync_shortcut_icons()
+
+        ctl.characterChanged.connect(on_character)
+        ctl.later(4.0, shell.sync_shortcut_icons)
         tray.setContextMenu(menu)
 
         def sync_tip():

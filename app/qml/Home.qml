@@ -18,6 +18,7 @@ Window {
     property bool quitting: false
     readonly property var st: ctl.status
     readonly property var cfg: ctl.settingsMap
+    readonly property var chara: ctl.characterJson ? JSON.parse(ctl.characterJson) : null
     readonly property string talkKey: cfg.talk_key === "rctrl" ? "Right Ctrl" : "Right Alt"
 
     onClosing: (c) => {
@@ -39,7 +40,13 @@ Window {
             anchors.leftMargin: 24
             anchors.verticalCenter: parent.verticalCenter
             spacing: 12
-            PixelGuy { unit: 3; anchors.verticalCenter: parent.verticalCenter }
+            PixelGuy { visible: !win.chara; unit: 3; anchors.verticalCenter: parent.verticalCenter }
+            Image {
+                visible: !!win.chara
+                source: win.chara && win.chara.icon_png ? win.chara.dir + win.chara.icon : ""
+                width: 34; height: 34; smooth: false; mipmap: true
+                anchors.verticalCenter: parent.verticalCenter
+            }
             Txt { text: "Claude Hands"; size: 22; strong: true; font.family: Theme.display; font.letterSpacing: 0.4; anchors.verticalCenter: parent.verticalCenter }
         }
         Row {
@@ -228,7 +235,16 @@ Window {
                             text: "Dictation tools often use Right Ctrl too. If one does, turn one of them off, or both will hear you."
                             size: 12; color: Theme.amber
                         }
-                        Txt { text: "His size"; size: 12; color: Theme.ink3 }
+                        Txt { visible: ctl.characterList.length > 1; text: "Character"; size: 12; color: Theme.ink3 }
+                        Seg {
+                            objectName: "charSeg"
+                            visible: ctl.characterList.length > 1
+                            width: parent.width
+                            options: ctl.characterList
+                            value: win.cfg.character || ""
+                            onPicked: (v) => ctl.setSetting("character", v)
+                        }
+                        Txt { text: "Size"; size: 12; color: Theme.ink3 }
                         Seg {
                             objectName: "sizeSeg"
                             width: parent.width

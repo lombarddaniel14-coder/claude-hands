@@ -693,6 +693,79 @@ ctl.setSetting("hide_idle", False)
 pump(seconds=0.4)
 check("hide until I talk: off again, he stays", buddy.isVisible())
 
+# ---- a character made from your own pictures, shown instead of him
+from PIL import Image as PImage  # noqa: E402
+from app import characters as CH  # noqa: E402
+cdir = os.path.join(HOME, "characters", "test-girl")
+os.makedirs(cdir, exist_ok=True)
+
+
+def cells_png(name, boxes):
+    im = PImage.new("RGBA", (30, 30), (0, 0, 0, 0))
+    for (x0, y0, x1, y1, col) in boxes:
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                im.putpixel((x, y), col)
+    im.save(os.path.join(cdir, name))
+
+
+cells_png("head.png", [(8, 3, 23, 21, (250, 210, 150, 255)), (11, 14, 13, 16, (40, 20, 50, 255)), (17, 14, 19, 16, (40, 20, 50, 255))])
+cells_png("torso.png", [(9, 21, 22, 27, (240, 240, 245, 255))])
+cells_png("hand.png", [(1, 17, 7, 29, (255, 215, 205, 255))])
+c_eyes = {k: f"eyes_{k}.png" for k in ("closed", "happy", "half", "wink")}
+c_mouths = {k: f"mouth_{k}.png" for k in ("smile", "flat", "mid", "open", "o", "frown", "wavy", "grin")}
+for f in list(c_eyes.values()) + list(c_mouths.values()):
+    cells_png(f, [(12, 17, 16, 18, (140, 30, 60, 255))])
+PImage.new("RGBA", (64, 64), (190, 160, 240, 255)).save(os.path.join(cdir, "icon.png"))
+json.dump({"name": "Test girl", "cells": [30, 30], "shown_rows": 27, "cell_per_size": 21,
+           "layers": {"head": "head.png", "torso": "torso.png", "hand": "hand.png"}, "eyes": c_eyes, "mouths": c_mouths,
+           "hand_top_row": 17, "glasses": [[8.5, 12.5, 5, 4], [15.5, 13.5, 5, 4]], "glasses_bridge": [13.5, 14, 2],
+           "glasses_arms": [[7.6, 13.6, 0.9]], "paper": [10, 21, 9, 6], "pen": [18, 21], "keyboard": [5, 24, 20, 3],
+           "emote": [21, 1], "icon": "icon.png"}, open(os.path.join(cdir, "character.json"), "w"))
+bad = os.path.join(HOME, "characters", "broken")
+os.makedirs(bad, exist_ok=True)
+json.dump({"name": "Broken", "cells": [30, 30], "layers": {"head": "nope.png"}}, open(os.path.join(bad, "character.json"), "w"))
+ctl._load_character()
+check("character: found, a broken one left out, odd names refused",
+      [o["value"] for o in ctl.characterList] == ["", "test-girl"] and CH.load("broken") is None
+      and CH.load("../test-girl") is None and CH.load("test-girl/..") is None, str(ctl.characterList))
+mascot = child(buddy, "mascot")
+w_him = mascot.property("width")
+ctl.setSetting("character", "test-girl")
+pump(seconds=0.6)
+check("character: she replaces him on screen (window follows her size)",
+      mascot.property("isChar") and mascot.property("width") != w_him and buddy.width() == round(mascot.property("width"))
+      and json.loads(ctl.characterJson)["dir"].startswith("file:///"), f"{w_him} {mascot.property('width')} {buddy.width()}")
+pose("char-listening", "listening", heard="open spotify")
+pose("char-typing", "acting", text="On it!", heard="write a list", steps=["Opened Notepad"], typing=True)
+pose("char-answer", "say", text="Two thirds of 315 is 210. Easy one!", heard="what's two thirds of 315", feel="happy")
+for feel in ("excited", "love", "laughing", "sorry", "curious", "thinking"):
+    ctl._set_feel(feel, 5)
+    pump(seconds=0.25)
+ctl._feel, ctl.feel_until = "", 0
+for name in ("hop", "bighop", "nod", "wave", "shake", "perk", "blink", "scribble"):
+    ctl.react.emit(name)
+    pump(seconds=0.15)
+for em in ("heart", "zzz", "question"):
+    ctl.emoteNow.emit(em)
+    pump(seconds=0.1)
+ctl.notes_on = True
+ctl._set_phase("hidden")
+pump(seconds=0.4)
+scene("char-notes")
+ctl.notes_on = False
+ctl.last_activity = 0
+ctl.changed.emit()
+pump(seconds=0.4)
+check("character: every mood, reaction and emote, no QML warnings", not warnings and ctl.mood == "sleepy", "; ".join(warnings[:3]))
+ctl.last_activity = time.time()
+ctl.setSetting("character", "broken")
+pump(seconds=0.3)
+check("character: a broken one falls back to him", not mascot.property("isChar") and mascot.property("width") == w_him)
+ctl.setSetting("character", "")
+pump(seconds=0.3)
+check("character: back to him, same size as before", not mascot.property("isChar") and mascot.property("width") == w_him and not warnings)
+
 # ---- settings and history survive a restart
 ctl.setSetting("model", "fast")
 ctl.setSetting("wake", True)
