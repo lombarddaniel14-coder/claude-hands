@@ -11,7 +11,7 @@ moves windows, writes for you, opens apps, presses keys, edits what you selected
 
 [![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows11&logoColor=white)](#-getting-started)
 [![Runs on Claude Code](https://img.shields.io/badge/runs%20on-Claude%20Code-D97757)](#-how-it-works)
-[![Whisper on device](https://img.shields.io/badge/speech-Whisper%2C%20on%20device-7C3AED)](#-speech)
+[![Whisper on device](https://img.shields.io/badge/speech-Whisper%2C%20on%20device-7C3AED)](#-getting-started)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
 **[Get started](#-getting-started)** &nbsp;·&nbsp; [What he can do](#-what-he-can-do) &nbsp;·&nbsp; [Safety](#️-safety) &nbsp;·&nbsp; [How it works](#-how-it-works)
