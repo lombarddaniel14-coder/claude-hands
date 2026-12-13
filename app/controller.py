@@ -12,6 +12,7 @@ Everything from other threads arrives through queues drained here every 15 ms.
 from __future__ import annotations
 
 import base64
+import gc
 import json
 import os
 import queue
@@ -105,7 +106,8 @@ class JobState:
 class Controller(QObject):
     changed = Signal()
     stepAdded = Signal(str, bool)
-    spot = Signal("QVariant")
+    spot = Signal(float, float, float, float, bool)     # x, y, w, h (physical px), is it a click point
+    glow = Signal(float, float, float, float, bool)     # the same, in the glow window's own coordinates
     showCommandBox = Signal()
     hideCommandBox = Signal()
     openHome = Signal()
@@ -178,6 +180,9 @@ class Controller(QObject):
         self.notes_started = 0.0
         self.notes_txt = ""
 
+        self._later: list[tuple[float, object]] = []      # (when, function): run from the drain timer
+        self._gc_ticks = 0
+
         self.timer = QTimer(self)
         self.timer.setInterval(15)
         self.timer.timeout.connect(self._drain)
@@ -194,14 +199,19 @@ class Controller(QObject):
         self.brain.start()
         self.speech.start()
         threading.Thread(target=self._check_account, daemon=True).start()
-        QTimer.singleShot(4000, self._apps_to_brain)
+        self.later(4.0, self._apps_to_brain)
+
+    def later(self, secs: float, fn):
+        """Runs fn on this (the window's) thread after secs. Used instead of QTimer.singleShot(ms, fn):
+        handing Qt short-lived Python functions is one of the crash suspects."""
+        self._later.append((time.time() + secs, fn))
 
     def _apps_to_brain(self):
         names = self.apps.names()
         if names and names != self.brain.app_names:
             self.brain.set_apps(names)
         if not self.apps.refreshed:
-            QTimer.singleShot(4000, self._apps_to_brain)
+            self.later(4.0, self._apps_to_brain)
 
     def _check_account(self):
         self._account = account()
@@ -533,6 +543,7 @@ class Controller(QObject):
         self._start(text, source)
 
     def _start(self, text: str, source: str):
+        paths.trace(f"start job {self.next_id} ({source})")
         jid = self.next_id
         self.next_id += 1
         job = JobState(jid, text, source)
@@ -620,6 +631,23 @@ class Controller(QObject):
     # ------------------------------------------------------------------- queues ---
     def _drain(self):
         n = 0
+        if self._later:
+            now = time.time()
+            due = [fn for when, fn in self._later if when <= now]
+            if due:
+                self._later = [(when, fn) for when, fn in self._later if when > now]
+                for fn in due:
+                    try:
+                        fn()
+                    except Exception as e:  # noqa
+                        paths.log(f"controller: later() failed {e!r}")
+        # Python's cleanup of reference cycles runs here, on the window's thread, never on a worker thread
+        # (automatic collection is switched off in main.py): cycles can hold Qt objects, and Qt objects must
+        # only ever be destroyed on this thread.
+        c0, c1, c2 = gc.get_count()
+        if c0 > 700:
+            self._gc_ticks += 1
+            gc.collect(2 if self._gc_ticks % 100 == 0 else 1 if self._gc_ticks % 10 == 0 else 0)
         while n < 200:
             try:
                 ev = self.events.get_nowait()
@@ -726,10 +754,12 @@ class Controller(QObject):
 
     def _event(self, ev: tuple):
         kind = ev[0]
+        if kind not in ("step", "typing"):
+            paths.trace(f"event {kind} {ev[1] if len(ev) > 1 and isinstance(ev[1], (int, bool)) else ''}")
         if kind == "shot_guard":
             self.overlayVeil.emit(bool(ev[1]))
             if ev[1]:
-                QTimer.singleShot(90, ev[2].set)    # a frame or two for the screen to update
+                self.later(0.09, ev[2].set)    # a frame or two for the screen to update
             else:
                 ev[2].set()
             return
@@ -741,8 +771,14 @@ class Controller(QObject):
             self.changed.emit()
             return
         if kind == "spot":
-            if self.settings.get("spotlight", True):
-                self.spot.emit(ev[1])
+            sp = ev[1]
+            if self.settings.get("spotlight", True) and isinstance(sp, dict):
+                if sp.get("rect"):
+                    x, y, ww, hh = (float(v) for v in sp["rect"])
+                    self.spot.emit(x, y, ww, hh, False)
+                elif sp.get("point"):
+                    x, y = (float(v) for v in sp["point"])
+                    self.spot.emit(x, y, 0.0, 0.0, True)
             return
         if kind == "self":
             self._self_action(ev[2])
@@ -822,7 +858,7 @@ class Controller(QObject):
         self._bubble("claude", SELF_LINES.get(what, "Okay!"))
         if what == "hide":
             self.react.emit("wave")
-            QTimer.singleShot(1800, lambda: self._set_hidden(True))
+            self.later(1.8, lambda: self._set_hidden(True))
         elif what == "show":
             self._set_hidden(False)
             self.react.emit("hop")
@@ -832,7 +868,7 @@ class Controller(QObject):
             self.setSetting("paused", False)
         elif what == "quit":
             self.react.emit("wave")
-            QTimer.singleShot(1600, self.quitRequested.emit)
+            self.later(1.6, self.quitRequested.emit)
 
     # ------------------------------------------------------------ note-taker ---
     def notes_folder(self) -> str:

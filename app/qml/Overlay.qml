@@ -24,6 +24,12 @@ Window {
     function clearSpots() { spots.clear() }
 
     ListModel { id: spots }
+    Connections {
+        target: ctl
+        function onGlow(x, y, w, h, isPoint) {
+            spots.append({ "px": x, "py": y, "pw": w, "ph": h, "point": isPoint })
+        }
+    }
 
     Repeater {
         model: spots

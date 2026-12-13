@@ -96,6 +96,20 @@ def save_json(path: str, data) -> bool:
         return False
 
 
+def trace(text: str):
+    """Breadcrumbs (logs\\trace.log, small, rotating): what ran just before a crash. Never what was said."""
+    try:
+        p = os.path.join(home(), "logs", "trace.log")
+        with _lock:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            if os.path.exists(p) and os.path.getsize(p) > 300_000:
+                os.replace(p, p[:-4] + ".old.log")
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(f"{dt.datetime.now():%H:%M:%S.%f}"[:-3] + f" [{threading.current_thread().name}] {text}\n")
+    except Exception:
+        pass
+
+
 def log(text: str):
     try:
         p = log_path()

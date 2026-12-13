@@ -130,6 +130,11 @@ class Executor:
     # ------------------------------------------------------------------- thread ---
     def _run(self):
         w.ensure_message_queue()
+        try:            # opening files and links goes through the Windows shell, which wants COM on this thread
+            import ctypes
+            ctypes.windll.ole32.CoInitializeEx(None, 0x2)
+        except Exception:
+            pass
         while True:
             kind, jid, payload = self.q.get()
             try:
@@ -222,6 +227,8 @@ class Executor:
     # ---------------------------------------------------------------- actions ---
     def _do(self, job: Job, a: dict):
         do = str(a.get("do") or "").strip().lower()
+        if do != "type_chunk":
+            paths.trace(f"job {job.id} action {do}")
         fn = getattr(self, "_a_" + do.replace("-", "_"), None)
         if fn is None:
             self._step(job, f"Skipped an unknown action ({do or 'blank'})", ok=False, kind="error")

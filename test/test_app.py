@@ -572,8 +572,11 @@ reacts.clear() if "reacts" in dir() else None
 for line in ("Okay so the launch is Friday.", "Sam will send the deck tonight.", "We still need a name for the app."):
     ctl.speech.q.put({"note": line, "at": time.time()})
     pump(seconds=0.05)
+pump(lambda: len(ctl.notes) == 3, 2)
 check("notes: lines collected and saved as they come", len(ctl.notes) == 3 and os.path.exists(ctl.notes_txt)
-      and open(ctl.notes_txt, encoding="utf-8").read().count("\n") == 3)
+      and open(ctl.notes_txt, encoding="utf-8").read().count("\n") == 3,
+      f"{len(ctl.notes)} notes, file {os.path.exists(ctl.notes_txt or 'x')}, "
+      f"{open(ctl.notes_txt, encoding='utf-8').read().count(chr(10)) if os.path.exists(ctl.notes_txt or 'x') else '-'} lines, on {ctl.notes_on}")
 scene("notes-writing")
 n = len(ctl._history)
 ctl.run("give me the notes")

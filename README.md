@@ -188,6 +188,8 @@ Right-click him for the common ones. Everything lives in `%USERPROFILE%\.claudeh
 | `notes_folder` | `Documents\Claude Hands Notes` | Where note-taker docs and transcripts are saved |
 | `speech_python` / `speech_models` | `.claudehands\speech-venv`, `.claudehands\models` | Where speech runs and keeps its models |
 
+If he ever crashes, `%USERPROFILE%\.claudehands\logs\crash.log` has every thread's Python stack at that instant and `trace.log` what he was doing just before (actions only, never what was said).
+
 Wake word trouble? `%USERPROFILE%\.claudehands\asr\wake.log` shows each thing the listener heard: its length, loudness, **only its first three words**, and what it decided.
 
 <br>

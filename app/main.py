@@ -9,16 +9,20 @@ the glow, a typing bubble, a settings window you open from his right-click menu,
 from __future__ import annotations
 
 import ctypes
+import faulthandler
+import gc
 import math
 import os
 import sys
+import threading
 import time
+import traceback
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "app"
 
-from PySide6.QtCore import QMetaObject, QPoint, QRect, Q_ARG, Qt, QTimer, QUrl  # noqa: E402
+from PySide6.QtCore import QMetaObject, QPoint, QRect, Qt, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import QAction, QActionGroup, QCursor, QGuiApplication, QIcon  # noqa: E402
 from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
@@ -31,7 +35,33 @@ from .controller import Controller  # noqa: E402
 
 APP_ID = "ClaudeHands.Desktop"
 SERVER = "claude-hands-instance"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
+
+
+def install_crash_recorder():
+    """If the program ever dies, logs\\crash.log gets every thread's Python stack at that instant, and
+    logs\\trace.log shows what it was doing just before. Uncaught Python errors go to app.log."""
+    try:
+        p = os.path.join(paths.home(), "logs", "crash.log")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if os.path.exists(p) and os.path.getsize(p) > 2_000_000:
+            os.replace(p, p[:-4] + ".old.log")
+        f = open(p, "a", encoding="utf-8")
+        f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start {VERSION} (pid {os.getpid()})\n")
+        f.flush()
+        faulthandler.enable(file=f, all_threads=True)
+        install_crash_recorder.file = f            # keep it open for the life of the program
+    except Exception:
+        pass
+
+    def hook(kind):
+        def h(*args):
+            exc = args[0] if kind == "main" else args[0].exc_value
+            tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-2000:]
+            paths.log(f"uncaught error ({kind}): {tb}")
+        return h
+    sys.excepthook = hook("main")
+    threading.excepthook = hook("thread")
 
 
 # ------------------------------------------------------------------ screens ---
@@ -80,6 +110,7 @@ class Shell:
         self.menu = None
         ctl.changed.connect(self.sync)
         ctl.spot.connect(self.on_spot)
+        self.ctl = ctl
         ctl.showCommandBox.connect(self.show_box)
         ctl.hideCommandBox.connect(self.hide_box)
         ctl.openHome.connect(lambda: bring_to_front(self.home))
@@ -216,30 +247,17 @@ class Shell:
         self.overlay.setGeometry(screen.geometry())
         self.mon = mon
 
-    def on_spot(self, sp: dict):
-        if not isinstance(sp, dict):
-            return
-        if sp.get("rect"):
-            x, y, ww, hh = sp["rect"]
-            cx, cy = x + ww / 2, y + hh / 2
-        elif sp.get("point"):
-            cx, cy = sp["point"]
-        else:
-            return
+    def on_spot(self, x: float, y: float, ww: float, hh: float, is_point: bool):
+        cx, cy = (x, y) if is_point else (x + ww / 2, y + hh / 2)
         mon = w.monitor_at(int(cx), int(cy))
         if not self.overlay.isVisible() or not self.mon or self.mon["handle"] != mon["handle"]:
             self._place_overlay(mon)
         self._show(self.overlay)
         screen = qscreen_for(self.mon)
         dpr = screen.devicePixelRatio() or 1.0
-        if sp.get("rect"):
-            lx, ly = to_local(self.mon, screen, x, y)
-            local = {"rect": [lx, ly, ww / dpr, hh / dpr]}
-        else:
-            lx, ly = to_local(self.mon, screen, cx, cy)
-            local = {"point": [lx, ly]}
+        lx, ly = to_local(self.mon, screen, cx if is_point else x, cy if is_point else y)
         self.spot_until = time.time() + 1.3
-        QMetaObject.invokeMethod(self.overlay, "addSpot", Q_ARG("QVariant", local))
+        self.ctl.glow.emit(lx, ly, 0.0 if is_point else ww / dpr, 0.0 if is_point else hh / dpr, is_point)
         self.hide_timer.start(1340)
         # he looks at where he is working
         tx, ty = screen.geometry().x() + to_local(self.mon, screen, cx, cy)[0], screen.geometry().y() + to_local(self.mon, screen, cx, cy)[1]
@@ -392,6 +410,8 @@ def build(argv=None):
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     os.environ["QSG_RENDER_LOOP"] = "basic"
     test_mode = bool(os.environ.get("CLAUDEHANDS_TEST"))
+    install_crash_recorder()
+    gc.disable()          # cycle cleanup runs from the controller's timer, on this thread only
     start_hidden = "--tray" in argv
 
     QQuickWindow.setDefaultAlphaBuffer(True)       # he, his bubble and the glow are see-through
@@ -488,7 +508,7 @@ def build(argv=None):
     shell.sync()
     ctl.start()
     if not test_mode and not start_hidden:
-        QTimer.singleShot(900, ctl.greet)
+        ctl.later(0.9, ctl.greet)
     return app, ctl, engine, wins, warnings
 
 
