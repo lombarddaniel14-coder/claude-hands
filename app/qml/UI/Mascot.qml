@@ -28,6 +28,7 @@ Item {
     property var skin: null        // a character made from your own pictures (character.json); null = him
     property real timerEnd: 0      // ms since 1970; 0 = no timer
     property real timerTotal: 0
+    property real timerLeftMs: -1  // >= 0: the timer shows this (the README video), not the clock
     property bool timerDone: false
     property int watchUnread: 0    // watch mode spotted something: a "!" stays over the head until it is read
     property bool watchBusy: false
@@ -91,6 +92,7 @@ Item {
             active: root.active
             timerEnd: root.timerEnd
             timerTotal: root.timerTotal
+            timerLeftMs: root.timerLeftMs
             timerDone: root.timerDone
             watchBusy: root.watchBusy
         }
@@ -324,17 +326,26 @@ Item {
             y: root.u * 3.0
             endMs: root.timerEnd
             totalMs: root.timerTotal
+            fixedLeftMs: root.timerLeftMs
             done: root.timerDone
             active: root.active
             ink: "#1B1310"
         }
-        // watch mode: a magnifying glass up to his right eye, sweeping as he looks around
+        // watch mode: a magnifying glass up to his right eye, the eye big inside it, sweeping as he looks around
         Magnifier {
+            id: mag
             visible: root.watching
-            unit: root.u * 0.42
-            x: root.u * 7.45 + root.scanX * root.u * 0.45
-            y: root.u * 0.45
+            big: true
+            unit: root.u * 0.4
+            x: root.u * 7.1 + root.scanX * root.u * 0.45
+            y: root.u * 0.1
             rim: "#1B1310"
+            Rectangle {
+                width: root.u * 1.4; height: width
+                x: (mag.glass.width - width) / 2 - root.scanX * root.u * 0.3
+                y: (mag.glass.height - height) / 2
+                color: root.ink
+            }
         }
 
         // keyboard while typing

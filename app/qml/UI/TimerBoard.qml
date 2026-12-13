@@ -8,6 +8,7 @@ Item {
     property real unit: 4                 // one cell, in screen pixels
     property real endMs: 0                // when it ends (ms since 1970); 0 = not running
     property real totalMs: 0
+    property real fixedLeftMs: -1         // >= 0: show this instead of reading the clock (the README video's time-lapse)
     property bool done: false
     property bool active: true
     property bool knob: true
@@ -16,8 +17,8 @@ Item {
     property color hot: "#E8553F"
     property real now: Date.now()
 
-    readonly property real leftMs: Math.max(0, endMs - now)
-    readonly property bool lastMinute: !done && endMs > 0 && leftMs < 60000
+    readonly property real leftMs: fixedLeftMs >= 0 ? fixedLeftMs : Math.max(0, endMs - now)
+    readonly property bool lastMinute: !done && (endMs > 0 || fixedLeftMs >= 0) && leftMs < 60000
     readonly property int shown: done ? 0 : lastMinute ? Math.ceil(leftMs / 1000) : Math.min(99, Math.ceil(leftMs / 60000))
     readonly property real frac: done ? 0 : totalMs > 0 ? Math.min(1, leftMs / totalMs) : 0
     property bool blinkOff: false
@@ -37,7 +38,7 @@ Item {
         interval: root.lastMinute ? 250 : 1000
         repeat: true
         triggeredOnStart: true
-        running: root.active && root.visible && root.endMs > 0 && !root.done
+        running: root.active && root.visible && root.endMs > 0 && !root.done && root.fixedLeftMs < 0
         onTriggered: root.now = Date.now()
     }
     Timer {

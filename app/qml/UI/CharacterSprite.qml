@@ -18,6 +18,7 @@ Item {
     property int paperLines: 2
     property real timerEnd: 0           // the timer she holds up (ms since 1970), 0 = none
     property real timerTotal: 0
+    property real timerLeftMs: -1
     property bool timerDone: false
     property bool watchBusy: false      // watch mode: a look is on its way to Claude
 
@@ -253,6 +254,7 @@ Item {
                 unit: root.u
                 endMs: root.timerEnd
                 totalMs: root.timerTotal
+                fixedLeftMs: root.timerLeftMs
                 done: root.timerDone
                 active: root.active
                 ink: timerHeld.col.line || "#2A1F28"

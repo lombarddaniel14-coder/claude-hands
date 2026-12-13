@@ -88,21 +88,31 @@ def record(qml_file, seconds, fps, out_gif, width=None):
     print(f"{out_gif}: {len(frames)} frames, {os.path.getsize(out_gif) // 1024} KB", "warnings:", warns)
 
 
+def label(m, extra):
+    if m == "idle" and "talking: true" in extra:
+        return "talking"
+    if m == "watching" and "watchUnread" in extra:
+        return "spotted something"
+    return {"notes": "taking notes", "watching": "watch mode", "timer": "study timer", "alarm": "time's up"}.get(m, m)
+
+
 def moods_sheet(out_png):
     moods = [("idle", ""), ("listening", "level: 0.7"), ("thinking", ""), ("working", "lookX: 1"), ("typing", ""),
              ("happy", ""), ("love", ""), ("laughing", "talking: true"), ("sorry", ""), ("confused", ""), ("sleepy", ""),
-             ("excited", ""), ("notes", "paperLines: 4"), ("idle", "talking: true")]
+             ("excited", ""), ("notes", "paperLines: 4"), ("idle", "talking: true"),
+             ("watching", ""), ("watching", "watchUnread: 1"), ("timer", "timerEnd: 1; timerTotal: 1500000; timerLeftMs: 1500000"),
+             ("alarm", "timerEnd: 1; timerTotal: 1500000; timerLeftMs: 0")]
     cells = []
     for m, extra in moods:
         cells.append(f'''Rectangle {{ width: 170; height: 190; radius: 16; color: "#161B22"; border.color: "#30363D"
             Mascot {{ anchors.horizontalCenter: parent.horizontalCenter; y: -2; s: 84; mood: "{m}"; {extra} }}
-            Text {{ anchors.horizontalCenter: parent.horizontalCenter; y: 156; text: "{"talking" if "talking: true" in extra and m == "idle" else ("taking notes" if m == "notes" else m)}"; color: "#C9D1D9"
+            Text {{ anchors.horizontalCenter: parent.horizontalCenter; y: 156; text: "{label(m, extra)}"; color: "#C9D1D9"
                    font.family: "Segoe UI"; font.pixelSize: 15; font.weight: Font.DemiBold }} }}''')
     qml = f'''import QtQuick
 import QtQuick.Window
 import UI
-Window {{ width: 7 * 170 + 8 * 14; height: 2 * 190 + 3 * 14; color: "#0D1117"
-    Grid {{ x: 14; y: 14; columns: 7; spacing: 14
+Window {{ width: 6 * 170 + 7 * 14; height: 3 * 190 + 4 * 14; color: "#0D1117"
+    Grid {{ x: 14; y: 14; columns: 6; spacing: 14
         {"".join(cells)} }} }}'''
     eng, win, warns = load(qml_text=qml)
     pump(0.6)

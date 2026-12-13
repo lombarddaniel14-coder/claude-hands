@@ -16,7 +16,9 @@ moves windows, writes for you, opens apps, presses keys, edits what you selected
 [![Whisper on device](https://img.shields.io/badge/speech-Whisper%2C%20on%20device-7C3AED)](#-speech)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-<img src="docs/media/demo.gif" width="800" alt="Holding Right Alt, saying 'open notepad and write a hello to Sam'; he answers in a bubble, opens Notepad and types the note">
+<img src="docs/media/promo.gif" width="880" alt="A 30-second tour: he writes a packing list in Notepad, snaps Chrome and Spotify side by side, spots a missing colon in watch mode, holds up a study timer and waves when it ends, takes meeting notes in glasses, and remembers a gate number">
+
+<sub>▶ <a href="docs/media/promo.mp4">Watch it in 1080p (MP4, 30 s)</a></sub>
 
 </div>
 
@@ -57,7 +59,7 @@ Rather have **your own pixel character**? Draw one from a picture and he steps a
 </tr>
 </table>
 
-<div align="center"><img src="docs/media/moods.png" width="860" alt="Fourteen faces: idle, listening, thinking, working, typing, happy, love, laughing, sorry, confused, sleepy, excited, taking notes, talking"></div>
+<div align="center"><img src="docs/media/moods.png" width="860" alt="Eighteen faces: idle, listening, thinking, working, typing, happy, love, laughing, sorry, confused, sleepy, excited, taking notes, talking, watch mode, spotted something, study timer, time's up"></div>
 
 <br>
 
@@ -75,6 +77,8 @@ The trick: a cold `claude -p` takes 2.5 to 3.5 s to start, so Claude Hands keeps
 <br>
 
 ## 🕹️ Using him
+
+<div align="center"><img src="docs/media/demo.gif" width="760" alt="Holding Right Alt, saying 'open notepad and write a hello to Sam'; he answers in a bubble, opens Notepad and types the note"></div>
 
 | Do this | And he… |
 |:--|:--|
@@ -215,6 +219,7 @@ Wake word trouble? `%USERPROFILE%\.claudehands\asr\wake.log` shows each thing th
 .venv\Scripts\python test\eval_brain.py smart         # 29 real commands + a notes write-up through Claude (uses your plan)
 powershell -File test\make_voice_clips.ps1 -Out clips ; .venv\Scripts\python test\test_speech.py clips   # speech + wake word
 .venv\Scripts\python docs\media\make_media.py         # redraws the pictures in this README
+.venv\Scripts\python docs\media\make_promo.py         # renders the 30-second video (frame-exact; needs ffmpeg)
 ```
 
 Tests never put a window in front of you or type into your apps: the executor runs dry and windows open invisible.
@@ -237,7 +242,7 @@ app/
                   UI/CharacterSprite.qml, UI/TimerBoard.qml, UI/Magnifier.qml
 asr/              speech worker + Whisper engine (own Python environment)
 build/            PyInstaller spec, build / install / uninstall scripts
-docs/media/       the pictures above, and the script that draws them
+docs/media/       the pictures and video above, and the scripts that draw them (Promo.qml is the video's scene)
 test/             stress test, real-Claude eval, speech tests
 ```
 
