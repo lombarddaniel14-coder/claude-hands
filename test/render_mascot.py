@@ -30,11 +30,13 @@ if len(sys.argv) > 3:
     skin = json.dumps(spec)
 moods = [("idle", {}), ("listening", {"level": 0.7}), ("thinking", {}), ("working", {"lookX": 1, "lookY": -0.3}),
          ("typing", {}), ("talking", {"talking": True}), ("happy", {}), ("love", {}), ("laughing", {}),
-         ("sorry", {}), ("confused", {}), ("sleepy", {}), ("notes", {}), ("excited", {})]
+         ("sorry", {}), ("confused", {}), ("sleepy", {}), ("notes", {}), ("excited", {}),
+         ("watching", {}), ("spotted", {"watchUnread": 1}), ("timer", {"timerEnd": "Date.now() + 1500000", "timerTotal": 1500000}),
+         ("last minute", {"timerEnd": "Date.now() + 42000", "timerTotal": 1500000}), ("alarm", {"timerDone": True})]
 items = []
 for i, (m, props) in enumerate(moods):
     extra = "; ".join(f"{k}: {str(v).lower() if isinstance(v, bool) else v}" for k, v in props.items())
-    mood = "idle" if m == "talking" else m
+    mood = {"talking": "idle", "spotted": "watching", "last minute": "timer"}.get(m, m)
     items.append(f'''Column {{ spacing: 4
         Rectangle {{ width: {size * 1.7}; height: {size * 2.0}; radius: 14; color: {"'#E6E8EC'" if i % 2 else "'#1B1E23'"}
             Mascot {{ anchors.centerIn: parent; s: {size}; mood: "{mood}"; skin: {skin}; {extra} }} }}
@@ -43,7 +45,7 @@ qml = f'''import QtQuick
 import QtQuick.Window
 import UI
 Window {{
-    width: {int(size * 1.7 * 7 + 80)}; height: {int((size * 2.0 + 24) * 2 + 30)}; color: "#0E0F12"
+    width: {int(size * 1.7 * 7 + 80)}; height: {int((size * 2.0 + 24) * 3 + 40)}; color: "#0E0F12"
     Grid {{ x: 10; y: 10; columns: 7; spacing: 10
         {"".join(items)}
     }}

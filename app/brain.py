@@ -14,7 +14,10 @@ with secrets folders blocked); the executor (actions.py) is the only thing that 
 fixed list of actions.
 
 The conversation grows with every command, so after RECYCLE_TURNS turns or RECYCLE_TOKENS of prompt a
-fresh process is started and warmed in the background, then swapped in while idle.
+fresh process is started and warmed in the background, then swapped in while idle (never in the middle of
+a command: `hold`). A fresh conversation would forget what was going on, so its first command carries a
+short account of the recent ones (`carry`), and every command says what she is doing right now (her modes,
+the things she was asked to remember). That is what makes "keep going" work after a restart.
 """
 from __future__ import annotations
 
@@ -32,8 +35,8 @@ from . import paths
 
 NO_WINDOW = 0x08000000
 MODELS = {"smart": "sonnet", "fast": "haiku"}
-RECYCLE_TURNS = 30
-RECYCLE_TOKENS = 60_000
+RECYCLE_TURNS = 40
+RECYCLE_TOKENS = 80_000
 COLD_AFTER_S = 50 * 60          # the plan's prompt cache lasts an hour; warm again just before
 # Claude's own tools: the web for current facts, and finding/reading files (read-only). Nothing that writes,
 # deletes or runs: everything that changes the PC goes through the executor's fixed list of actions.
@@ -73,7 +76,13 @@ ACTIONS
 {"do":"say","text":"...","feel":"happy"}  a later line in your chat bubble (rarely needed: your first line already is one)
 {"do":"undo"}  puts back the windows the last command moved (or presses Ctrl+Z)
 {"do":"notes","what":"start|stop|make"}  note-taker mode: "take notes", "notetaker mode" -> start (you listen and write down everything said); "stop taking notes" -> stop; "give me the notes", "make a doc of the notes" -> make (the notes come to you as a NOTES REQUEST)
+{"do":"remember","text":"<the fact, short, in their words>"}  "remember that ...", "don't forget ...", "keep in mind ...": you keep it across restarts and see it under REMEMBERED with every command. Never passwords, codes or card numbers
+{"do":"forget","text":"<a REMEMBERED item, or all>"}  "forget that ...", "forget everything"
+{"do":"timer","what":"start|stop|status","minutes":25}  a silent timer you hold up (1 to 60 minutes): "set a timer for 25 minutes", "timer for an hour" -> start; "stop the timer" -> stop; "how long is left" -> status. When it ends you wave until they click you
+{"do":"watch","what":"start|stop|tell","focus":"<optional: what to watch for>"}  watch mode: "watch me", "watch what I'm doing", "commenting mode", "look over my shoulder" -> start (you look at their screen now and then, in silence, and flag only what they are missing; add focus when they say what to watch, e.g. "my python code"); "stop watching" -> stop; "what did you notice" -> tell
 {"do":"self","what":"hide|show|pause|quit"}  about you, the little character: "close yourself", "go away", "hide" -> hide (you come back when they talk to you again); "come back" -> show; "stop listening" -> pause; "quit", "shut yourself off" -> quit
+
+Context that may come with a command: YOU (your modes right now: note-taker, watch mode, the timer), REMEMBERED (what they asked you to remember), WATCH COMMENTS (what watch mode spotted), EARLIER (what happened before your conversation was restarted), and CONTINUE (a task you were in the middle of: when they say "keep going", "continue", "finish it", pick that task up where it stopped, looking at the screen first if you need to, and do not redo steps that were already done).
 
 W is a window: its number from the latest WINDOWS list, "focused" for the one in front, "new" for the window your last open action brought up, or an app name.
 
@@ -92,6 +101,7 @@ RULES
 9. One bubble line per reply. Never narrate each step; they see them happen. Thanks or praise gets a warm reply with [love] or [happy].
 10. Window numbers change between messages; always use the latest WINDOWS list.
 11. A message that is exactly "ping" is a warm-up: reply with just the line: ok
+12. For a long task that needs many looks, keep going until it is done; after each OBSERVE result, continue from where you are.
 
 EXAMPLES
 Instruction "put chrome on the left and spotify on the right" (both open):
@@ -167,8 +177,14 @@ def account() -> dict:
     return {"ok": True, "plan": plan, "message": f"Claude {plan.capitalize() or 'subscription'}"}
 
 
+OFFLINE_WORDS = ("enotfound", "getaddrinfo", "econnrefused", "econnreset", "etimedout", "fetch failed", "network",
+                 "unable to connect", "connection error", "socket hang up", "eai_again", "offline")
+
+
 def friendly(text: str) -> str:
     t = (text or "").lower()
+    if any(x in t for x in OFFLINE_WORDS):
+        return "I can't reach Claude right now (no internet?). The timer and quick commands still work."
     if "refresh oauth token" in t:
         return "Claude's sign-in was being refreshed by another Claude window. Try again."
     if "limit" in t and ("usage" in t or "reached" in t or "rate" in t):
@@ -181,9 +197,10 @@ def friendly(text: str) -> str:
 
 
 def turn_text(instruction: str, windows: list[dict], monitors: list[dict], focused_hwnd: int | None,
-              when: str | None = None) -> str:
-    """The message for one command: the words, then what is on screen right now."""
+              when: str | None = None, context: list[str] | None = None) -> str:
+    """The message for one command: the words, what she was in the middle of, then what is on screen right now."""
     lines = [f'INSTRUCTION: "{instruction.strip()}"']
+    lines += [c for c in (context or []) if c]
     num = {x["hwnd"]: i + 1 for i, x in enumerate(windows)}
     lines.append(f"FOCUSED: {num.get(focused_hwnd, 'none (desktop)')}")
     lines.append("WINDOWS (front to back):")
@@ -332,12 +349,13 @@ class StreamParser:
 
 # ------------------------------------------------------------------- the process ---
 class ClaudeProc:
-    def __init__(self, model: str, system_file: str, on_event):
+    def __init__(self, model: str, system_file: str, on_event, tools: str = TOOLS):
         self.model = model
         self.on_event = on_event          # called on the reader thread with each JSON object (or None at exit)
         self.proc = None
         self.started = time.time()
         self.turns = 0
+        self.commands = 0          # real commands sent (not warm-ups): the first one carries the recent past
         self.prompt_tokens = 0
         self.dead = False
         self.warm = False
@@ -350,11 +368,11 @@ class ClaudeProc:
             if not exe:
                 raise RuntimeError("Claude Code isn't installed on this computer.")
             cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                   "--include-partial-messages", "--model", MODELS.get(model, model),
-                   "--tools", TOOLS, "--allowedTools", TOOLS, "--disallowedTools", *BLOCKED_READS,
-                   "--add-dir", os.path.expanduser("~"),
-                   "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
-                   "--setting-sources", "", "--system-prompt-file", system_file]
+                   "--include-partial-messages", "--model", MODELS.get(model, model), "--tools", tools]
+            if tools:      # read-only file and web tools; "" = no tools at all (watch mode)
+                cmd += ["--allowedTools", tools, "--disallowedTools", *BLOCKED_READS, "--add-dir", os.path.expanduser("~")]
+            cmd += ["--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
+                    "--setting-sources", "", "--system-prompt-file", system_file]
             if MODELS.get(model, model) != "haiku":
                 cmd += ["--fallback-model", "haiku"]
             cwd = paths.home()
@@ -429,8 +447,10 @@ class Brain:
     emit(event) gets ("turn_end", jid, info) and ("brain", state) for the window."""
 
     def __init__(self, on_action, emit, model: str = "smart", app_names: list[str] | None = None,
-                 user_name: str = "", places: str = ""):
+                 user_name: str = "", places: str = "", carry=None):
         self.on_action = on_action
+        self.carry = carry          # () -> text: what happened recently, for a fresh conversation's first command
+        self.hold = False           # a command is in progress (it may need more rounds): no swapping processes
         self.emit = emit
         self.model = model
         self.app_names = app_names or []
@@ -561,6 +581,16 @@ class Brain:
         if p is None or p.dead or self._busy(p):
             return
         t = self.pending.popleft()
+        already = bool(t.content) and str(t.content[0].get("text", "")).startswith("EARLIER")
+        if t.kind == "command" and p.commands == 0 and self.carry is not None and not already:
+            try:
+                earlier = self.carry() or ""
+            except Exception as e:  # noqa
+                earlier, _ = "", paths.log(f"brain: carry failed {e!r}")
+            if earlier:
+                t.content = [{"type": "text", "text": earlier}] + list(t.content)
+        if t.kind == "command":
+            p.commands += 1
         t.sent_at = time.time()
         t.parser = StreamParser(lambda a, jid=t.jid, turn=t: (not turn.cancelled) and a.get("do") != "none" and self.on_action(jid, a))
         self.inflight[id(p)] = t
@@ -646,7 +676,7 @@ class Brain:
                 p.warm = ok
                 if p is self.cur:
                     self._set(ready=ok, warming=False, error="" if ok else friendly(str(d.get("result") or "")))
-                elif p is self.spare and ok and not self._busy(self.cur) and not self.pending:
+                elif p is self.spare and ok and not self._busy(self.cur) and not self.pending and not self.hold:
                     self._swap()
                 paths.log(f"brain: warm-up {'ok' if ok else 'failed'} in {secs}s ({prompt} prompt tokens)")
             else:
@@ -665,9 +695,16 @@ class Brain:
             # time for a fresh conversation?
             if p is self.cur and (p.turns >= RECYCLE_TURNS or p.prompt_tokens >= RECYCLE_TOKENS) and self.spare is None:
                 self._recycle(reason=f"{p.turns} turns, {p.prompt_tokens} tokens")
-            if p is self.cur and self.spare is not None and self.spare.warm and not self.pending:
+            if p is self.cur and self.spare is not None and self.spare.warm and not self.pending and not self.hold:
                 self._swap()
             self._pump()
+
+    def release(self):
+        """The command is over: a fresh process that was waiting can be swapped in now."""
+        with self.lock:
+            self.hold = False
+            if self.spare is not None and self.spare.warm and self.cur is not None and not self._busy(self.cur) and not self.pending:
+                self._swap()
 
     def _swap(self):
         old, self.cur, self.spare = self.cur, self.spare, None

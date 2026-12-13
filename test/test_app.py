@@ -693,6 +693,132 @@ ctl.setSetting("hide_idle", False)
 pump(seconds=0.4)
 check("hide until I talk: off again, he stays", buddy.isVisible())
 
+# ---- remember, the timer, watch mode, and "keep going"
+import app.brain as B  # noqa: E402
+sent = []
+_orig_send = B.ClaudeProc.send
+
+
+def _spy(self, content):
+    sent.append(content)
+    return _orig_send(self, content)
+
+
+B.ClaudeProc.send = _spy
+
+
+def sent_text():
+    return "\n".join(c.get("text", "") for m in sent for c in m if isinstance(c, dict))
+
+
+check("fast path: modes and memory work with no internet",
+      fp.parse("Set a timer for 25 minutes.", []) == [{"do": "timer", "what": "start", "seconds": 1500}]
+      and fp.parse("an hour timer", [])[0]["seconds"] == 3600 and fp.parse("pomodoro", [])[0]["seconds"] == 1500
+      and fp.parse("how much time is left?", [])[0]["what"] == "status"
+      and fp.parse("Can you switch to commenting mode?", []) == [{"do": "watch", "what": "start"}]
+      and fp.parse("watch me code", [])[0].get("focus") == "my code"
+      and fp.parse("Remember that my gate is B12.", []) == [{"do": "remember", "text": "my gate is B12"}]
+      and fp.parse("remember what I said", []) is None and fp.parse("forget that", []) is None)
+
+run_and_wait("Remember that my gate is B12.")
+check("remember: instant, kept on disk, she says so", last().get("route") == "instant"
+      and "B12" in open(os.path.join(HOME, "memory.json"), encoding="utf-8").read() and "remember" in last().get("said", "").lower(), str(last()))
+run_and_wait("please memorize my locker is 214")
+check("remember: from Claude's own action too", any("locker is 214" in t for t in ctl.memory.texts()), str(ctl.memory.texts()))
+run_and_wait("remember my password is hunter2")
+check("remember: never a password", not any("hunter2" in t for t in ctl.memory.texts()) and "password manager" in last().get("said", ""), str(last()))
+run_and_wait("what do you remember")
+check("remember: read back", "B12" in last().get("said", "") and "locker" in last().get("said", ""), str(last()))
+sent.clear()
+run_and_wait("write a note to Sam")
+check("remember: Claude sees it with every command", "REMEMBERED" in sent_text() and "- My gate is B12" in sent_text())
+run_and_wait("forget my gate")
+check("forget: taken out, and kept aside (never deleted)", not any("B12" in t for t in ctl.memory.texts())
+      and "B12" in open(os.path.join(HOME, "memory-forgotten.jsonl"), encoding="utf-8").read(), str(ctl.memory.texts()))
+check("remember: the settings window lists it", len(ctl.memoryList) == len(ctl.memory.texts()) == 1)
+
+# the timer: silent, held up, waves when it ends, a click puts her back
+ctl.run("set a timer for 25 minutes", "voice")
+pump(lambda: last().get("text") == "set a timer for 25 minutes", 3)
+pump(seconds=0.2)
+check("timer: silent (no bubble), held up, 25 minutes", 1490 < ctl.timer_end - time.time() <= 1500 and ctl.timer_total == 1500
+      and ctl.bubbleKind == "" and ctl.mood == "timer", f"{ctl.bubbleKind!r} {ctl.mood}")
+scene("timer")
+run_and_wait("how much time is left")
+check("timer: how long is left", "25 minutes left" in last().get("said", ""), str(last()))
+run_and_wait("set a timer for 2 hours")
+check("timer: up to an hour, and she says so", ctl.timer_total == 3600 and "up to an hour" in last().get("said", ""), str(last()))
+ctl.startTimer(5)
+check("timer: the menu's 5 minutes", ctl.timer_total == 300 and json.load(open(os.path.join(HOME, "state.json")))["timer"]["total"] == 300)
+ctl.setSetting("hide_idle", True)
+ctl._set_phase("hidden")
+ctl.timer_end = time.time() + 0.3
+pump(lambda: ctl.timer_done, 3)
+pump(seconds=0.8)
+check("timer: time's up -> she waves (stays on screen even when set to hide)", ctl.timer_done and ctl.mood == "alarm" and buddy.isVisible(), ctl.mood)
+scene("timer-alarm")
+ctl.clickedBuddy()
+pump(seconds=0.2)
+check("timer: a click puts her back to normal", not ctl.timer_done and ctl.mood != "alarm" and not box.isVisible()
+      and "timer" not in json.load(open(os.path.join(HOME, "state.json"))))
+ctl.setSetting("hide_idle", False)
+
+# watch mode: silent; a "!" when she spots something; a click shows it
+os.environ["CLAUDEHANDS_TEST_WATCH_TITLE"] = "main.py - Visual Studio Code"
+ctl.run("watch me")
+pump(lambda: ctl.watch_on, 3)
+check("watch: on; the first time only, she says how it works", ctl.watch_on and ctl.settings.get("watch_told") and "!" in ctl.bubbleText, ctl.bubbleText)
+pump(lambda: ctl.watcher.checks_sent >= 1, 6)
+check("watch: looked once, found nothing, said nothing", ctl.watcher.checks_sent >= 1 and ctl.watchUnread == 0, str(ctl.watcher.checks_sent))
+ctl._watch_cmd(None, "start", "test comment")
+pump(lambda: ctl.watchUnread == 1, 6)
+ctl._set_phase("hidden")
+pump(seconds=0.3)
+check("watch: spotted something -> a ! over the head, no pop-up", ctl.watchUnread == 1 and "colon" not in ctl.bubbleText
+      and ctl.mood == "watching", f"{ctl.watchUnread} {ctl.bubbleText!r} {ctl.mood}")
+scene("watch-spotted")
+ctl.clickedBuddy()
+pump(seconds=0.2)
+check("watch: click -> she shows what she spotted", "colon" in ctl.bubbleText and ctl.watchUnread == 0 and not box.isVisible(), ctl.bubbleText)
+scene("watch-told")
+sent.clear()
+run_and_wait("write a note to Sam")
+check("watch: Claude knows the mode and what was spotted", "YOU: watch mode is on" in sent_text() and "WATCH COMMENTS" in sent_text())
+run_and_wait("what did you notice")
+check("watch: \"what did you notice\" reads it back", "colon" in last().get("said", ""), str(last()))
+check("watch: comments are kept in watch.jsonl", "colon" in open(os.path.join(HOME, "watch.jsonl"), encoding="utf-8").read())
+run_and_wait("stop watching")
+pump(lambda: ctl.watcher._thread is None or not ctl.watcher._thread.is_alive(), 8)
+check("watch: off, and the watcher stops", not ctl.watch_on and not ctl.watcher.on and not ctl.watcher._thread.is_alive())
+
+# continuity: a long task, "keep going", and a fresh conversation that knows what happened
+sent.clear()
+run_and_wait("loop around the page", seconds=25)
+h = last()
+check("continue: a long task gets 12 rounds (was 4) and stops without an error", h.get("cut_off") and not h.get("error")
+      and sent_text().count("SCREENSHOT") == 11 and "keep going" in ctl.bubbleText.lower(), f"{h} {sent_text().count('SCREENSHOT')}")
+check("continue: the unfinished task is saved", (ctl.open_task or {}).get("text") == "loop around the page"
+      and json.load(open(os.path.join(HOME, "state.json")))["open_task"]["text"] == "loop around the page")
+sent.clear()
+run_and_wait("ok keep going", seconds=25)
+check("continue: \"keep going\" picks up the same task", 'pick up "loop around the page"' in sent_text()
+      and 'SAME INSTRUCTION (continue it): "loop around the page"' in sent_text() and last().get("task") == "loop around the page", sent_text()[:300])
+ctl.setSetting("model", "fast")
+pump(lambda: ctl.status.get("claude") == "ready", 8)
+sent.clear()
+run_and_wait("write a note to Sam")
+first = next((m for m in sent if m and m[0].get("text") != "ping"), [{}])
+check("continue: a fresh conversation is told what happened, and what is unfinished",
+      first[0].get("text", "").startswith("EARLIER") and "UNFINISHED TASK" in first[0].get("text", "")
+      and "loop around the page" in first[0].get("text", ""), str(first)[:300])
+sent.clear()
+run_and_wait("write a note to Sam")
+check("continue: only the first command of a conversation carries it", "EARLIER" not in sent_text())
+ctl.setSetting("model", "smart")
+pump(lambda: ctl.status.get("claude") == "ready", 8)
+ctl.last_activity = time.time()
+ctl._set_phase("hidden")
+
 # ---- a character made from your own pictures, shown instead of him
 from PIL import Image as PImage  # noqa: E402
 from app import characters as CH  # noqa: E402
@@ -721,7 +847,8 @@ json.dump({"name": "Test girl", "cells": [30, 30], "shown_rows": 27, "cell_per_s
            "layers": {"head": "head.png", "torso": "torso.png", "hand": "hand.png"}, "eyes": c_eyes, "mouths": c_mouths,
            "hand_top_row": 17, "glasses": [[8.5, 12.5, 5, 4], [15.5, 13.5, 5, 4]], "glasses_bridge": [13.5, 14, 2],
            "glasses_arms": [[7.6, 13.6, 0.9]], "paper": [10, 21, 9, 6], "pen": [18, 21], "keyboard": [5, 24, 20, 3],
-           "emote": [21, 1], "icon": "icon.png"}, open(os.path.join(cdir, "character.json"), "w"))
+           "emote": [21, 1], "icon": "icon.png", "colors": {"skin": "#FFD7CD", "line": "#2A1F28"}},
+          open(os.path.join(cdir, "character.json"), "w"))
 bad = os.path.join(HOME, "characters", "broken")
 os.makedirs(bad, exist_ok=True)
 json.dump({"name": "Broken", "cells": [30, 30], "layers": {"head": "nope.png"}}, open(os.path.join(bad, "character.json"), "w"))
@@ -754,6 +881,29 @@ ctl._set_phase("hidden")
 pump(seconds=0.4)
 scene("char-notes")
 ctl.notes_on = False
+ctl._timer_start(25 * 60)
+ctl._set_phase("hidden")
+pump(seconds=0.5)
+scene("char-timer")
+ctl.timer_end = time.time() + 42
+ctl.changed.emit()
+pump(seconds=1.3)
+scene("char-timer-last-minute")
+ctl._timer_ring()
+pump(seconds=0.5)
+scene("char-alarm")
+ctl._timer_dismiss(quiet=True)
+ctl._timer_stop()
+ctl.watch_on = True
+ctl.changed.emit()
+pump(seconds=1.0)
+scene("char-watching")
+ctl.watch_comments = [{"text": "x", "read": False, "t": time.time(), "at": "10:00"}]
+ctl.changed.emit()
+pump(seconds=0.5)
+scene("char-watch-spotted")
+ctl.watch_on = False
+ctl.watch_comments = []
 ctl.last_activity = 0
 ctl.changed.emit()
 pump(seconds=0.4)
@@ -778,6 +928,21 @@ from app.controller import Controller  # noqa: E402
 c2 = Controller(test_mode=True)
 check("restart: settings and history come back", c2.settings["model"] == "fast" and len(c2._history) == len(ctl._history))
 c2.shutdown()
+tx = os.path.join(HOME, "transcript.txt")
+with open(tx, "w", encoding="utf-8") as f:
+    f.write("[10:00:01] hello there\n[10:00:05] the second line\n")
+ctl.state.set("notes", {"on": True, "txt": tx, "started": time.time() - 120, "made": False})
+ctl.state.set("timer", {"end": time.time() + 600, "total": 900})
+c3 = Controller(test_mode=True)
+check("restart (a crash): the timer, the unfinished task, notes (still on) and memory come back",
+      c3.timer_end > time.time() + 590 and c3.timer_total == 900 and (c3.open_task or {}).get("text") == "loop around the page"
+      and [t for _, t in c3.notes] == ["hello there", "the second line"] and c3._resume_notes
+      and any("locker" in t for t in c3.memory.texts()) and "UNFINISHED TASK" in c3._carry,
+      f"{c3.timer_end} {c3.open_task} {c3.notes} {c3._resume_notes}")
+c3.timer.stop()
+c3.shutdown()
+ctl.state.set("notes", None)
+ctl.state.set("timer", None)
 ctl.setSetting("talk_key", "ralt")
 ctl.setSetting("wake", False)
 

@@ -8,6 +8,10 @@ Lifecycle of one command:
          (read_selection / look come back as a second message to Claude, up to MAX_ROUNDS)
       -> steps appear in the overlay as they happen; the glow shows where on screen
 Everything from other threads arrives through queues drained here every 15 ms.
+
+Her modes (each survives a restart, see memory.State): note-taker, watch mode (watcher.py: silent, a "!"
+over her head when she spots something), and the timer (she holds it up; when it ends she waves until
+you click her). "Keep going" picks up the task that was cut off (open_task), even after a restart.
 """
 from __future__ import annotations
 
@@ -28,11 +32,21 @@ from . import winapi as w
 from .actions import Executor
 from .apps import Apps
 from .brain import Brain, account, turn_text
-from .fastpath import FastPath, is_cancel
+from .fastpath import FastPath, is_cancel, normalize
+from .memory import Memory, State
 from .speech import Speech
+from .watcher import Watcher
 
-MAX_ROUNDS = 4
-STUCK_S = 60            # a Claude command with no answer by then is ended with a message
+MAX_ROUNDS = 12         # looks and reads within one command; past that she stops and you say "keep going"
+STUCK_S = 75            # a round with no answer from Claude by then is ended with a message
+TIMER_MAX_S = 60 * 60
+OPEN_TASK_S = 3 * 3600  # how long an unfinished task can be picked up with "keep going"
+CARRY_S = 4 * 3600      # how far back a fresh conversation is told about
+CONTINUE = re.compile(r"^(?:(?:ok|okay|alright|yes|yeah|yep|sure|now|so|please|and|claude|go ahead and|can you|could you|"
+                      r"just|then)\s+)*(?:keep going|keep looking|keep working|keep at it|keep it going|continue|carry on|"
+                      r"go on|resume|proceed|finish (?:it|that|up|the task|what you were doing|the job|it off)|"
+                      r"you can continue|don't stop|dont stop|do the rest|pick (?:it|that) back up|"
+                      r"pick up where you left off|where were we|try again|go again|try that again|keep trying)\b")
 TALK_KEYS = {"ralt": w.VK_RMENU, "rctrl": w.VK_RCONTROL}
 TAP_S = 0.28            # shorter than this is a tap: open the typing box
 SHOW_LISTEN_S = 0.16    # wait this long before showing "listening", so a tap does not flash it
@@ -53,7 +67,8 @@ INSTANT_LINES = {
     "maximize": ["Making it big!"], "minimize": ["Tucking it away."], "restore": ["Bringing it back."],
     "close": ["Closing it."], "show_desktop": ["Clearing the screen!"], "media": ["You got it ♪", "On it ♪"],
     "key": ["Done!", "Pressed it."], "scroll": ["Scrolling!"], "undo": ["Putting it back!"],
-    "self": ["Okay!"], "notes": ["Okay!"],
+    "self": ["Okay!"], "notes": ["Okay!"], "remember": ["Got it!"], "forget": ["Okay."], "recall": ["Let me think..."],
+    "timer": [""], "watch": [""],
 }
 NOTES_MAX_WORDS = 40_000      # about four hours of talking
 NOTES_PROMPT = """NOTES REQUEST: below is what was said while you were in note-taker mode ({span}, {words} words, transcribed on the PC, so expect some misheard words). Write clear, well-organized notes from it.
@@ -78,9 +93,11 @@ EXAMPLES = [
     "Put Chrome on the left and Spotify on the right",
     "Open Notepad and write a packing list for a beach trip",
     "Make this sound more professional",
-    "Search YouTube for lofi beats",
+    "Set a timer for 25 minutes",
+    "Watch me code",
+    "Remember that my gate is B12",
+    "Keep going",
     "Next song",
-    "Maximize this",
 ]
 
 
@@ -102,6 +119,11 @@ class JobState:
         self.finished = False
         self.cancelled = False
         self.claude_secs = None
+        self.task = ""                  # "keep going": the instruction being continued
+        self.asked_at = 0.0             # when the latest round went to Claude (the stuck check counts from here)
+        self.cut_off = False            # stopped after MAX_ROUNDS: "keep going" picks it up
+        self.silent = False             # a mode switch: no bubble, she just does it
+        self.carried_steps: list[str] = []
 
 
 class Controller(QObject):
@@ -127,16 +149,21 @@ class Controller(QObject):
         self.settings = dict(DEFAULTS)
         self.settings.update(paths.load_json(paths.settings_path(), {}))
         self._load_character()
+        self.memory = Memory()
+        self.state = State()
         self.events: queue.Queue = queue.Queue()
         self._lock = threading.RLock()
         self.apps = Apps()
         self.fast = FastPath(self.apps)
         self.executor = Executor(self.apps, self.events.put)
         self.executor.shot_guard = self._shot_guard
+        self.executor.memory = self.memory
         from . import apps as apps_mod
         apps_mod.USER_FOLDERS.update({str(k): str(v) for k, v in (self.settings.get("folders") or {}).items()})
         self.brain = Brain(self._on_action, self.events.put, model=self.settings["model"], app_names=self.apps.names(),
-                           user_name=str(self.settings.get("user_name") or ""), places=places_text(self.settings))
+                           user_name=str(self.settings.get("user_name") or ""), places=places_text(self.settings),
+                           carry=lambda: self._carry)
+        self.watcher = Watcher(self.events.put, model=self.settings["model"], user_name=str(self.settings.get("user_name") or ""))
         self.speech = Speech(self.settings)
         self.speech.keep_open = int(self.settings.get("keep_mic_open_s", 300))
         self.speech.wake = (bool(self.settings["wake"]), self.settings["wake_word"])
@@ -182,9 +209,24 @@ class Controller(QObject):
         self.notes: list[tuple[float, str]] = []
         self.notes_started = 0.0
         self.notes_txt = ""
+        self._resume_notes = False
+        # the timer: she holds it up; when it ends she waves until you click her
+        self.timer_end = 0.0
+        self.timer_total = 0
+        self.timer_done = False
+        # watch mode
+        self.watch_on = False
+        self.watch_focus = ""
+        self.watch_busy = False
+        self.watch_offline = False
+        self.watch_comments: list[dict] = []
+        # continuity: the task that was cut off, and what a fresh conversation is told
+        self.open_task: dict | None = None
+        self._carry = ""
 
         self._later: list[tuple[float, object]] = []      # (when, function): run from the drain timer
         self._gc_ticks = 0
+        self._restore_state()
 
         self.timer = QTimer(self)
         self.timer.setInterval(15)
@@ -226,6 +268,12 @@ class Controller(QObject):
             self.keys.stop()
         except Exception:
             pass
+        # a deliberate quit ends the modes that listen or look; a crash never gets here, so they come back
+        if self.notes_on:
+            self._save_notes_state(on=False)
+        if self.watch_on:
+            self.state.set("watch", None)
+        self.watcher.stop()
         self.brain.stop()
         self.speech.stop()
 
@@ -254,12 +302,21 @@ class Controller(QObject):
 
     def _get_notes_on(self): return self.notes_on
     def _get_note_count(self): return len(self.notes)
+    def _get_timer_end(self): return self.timer_end * 1000.0
+    def _get_timer_total(self): return self.timer_total * 1000.0
+    def _get_timer_done(self): return self.timer_done
+    def _get_watch_on(self): return self.watch_on
+    def _get_watch_busy(self): return self.watch_busy
+    def _get_watch_unread(self): return sum(1 for c in self.watch_comments if not c.get("read"))
+    def _get_memory_list(self): return self.memory.texts()
 
     def _get_mood(self):
         now = time.time()
         p = self._phase
         if p == "acting":               # while he works, his face shows the work (the keyboard when typing)
             return "typing" if self._typing_now else "working"
+        if self.timer_done and p in ("hidden", "say", "done"):
+            return "alarm"                      # the timer ended: she waves until you click her
         if self._feel and now < self.feel_until:
             return self._feel
         if p in ("listening", "armed"):
@@ -272,8 +329,12 @@ class Controller(QObject):
             return "happy"
         if p == "error":
             return self._error_mood
+        if self.watch_on and p in ("hidden", "say"):
+            return "watching"                   # magnifying glass up, looking over your shoulder
         if self.notes_on and p in ("hidden", "say", "listening") and not (p == "listening" and self.k_down):
             return "notes"                      # glasses on, pen moving
+        if self.timer_end and p in ("hidden", "say"):
+            return "timer"                      # holding the timer up
         if p == "hidden" and now - self.last_activity > SLEEP_AFTER_S:
             return "sleepy"
         return "idle"
@@ -313,6 +374,13 @@ class Controller(QObject):
     buddySize = Property(float, _get_buddy_size, notify=changed)
     notesOn = Property(bool, _get_notes_on, notify=changed)
     noteCount = Property(int, _get_note_count, notify=changed)
+    timerEnd = Property(float, _get_timer_end, notify=changed)        # ms since 1970; 0 = no timer running
+    timerTotal = Property(float, _get_timer_total, notify=changed)
+    timerDone = Property(bool, _get_timer_done, notify=changed)
+    watchOn = Property(bool, _get_watch_on, notify=changed)
+    watchBusy = Property(bool, _get_watch_busy, notify=changed)
+    watchUnread = Property(int, _get_watch_unread, notify=changed)
+    memoryList = Property("QVariantList", _get_memory_list, notify=changed)
     characterJson = Property(str, _get_character_json, notify=characterChanged)    # a string: the safest hand-off
     characterList = Property("QVariantList", _get_character_list, notify=characterChanged)
 
@@ -379,6 +447,12 @@ class Controller(QObject):
         if self._phase in ("thinking", "acting", "listening"):
             self.react.emit("nod")
             return
+        if self.timer_done:                 # the timer's wave: a click puts her back to normal
+            self._timer_dismiss()
+            return
+        if self._get_watch_unread():        # watch mode spotted something: show it
+            self._watch_show_next()
+            return
         self.openCommandBox()
 
     @Slot()
@@ -418,6 +492,7 @@ class Controller(QObject):
         if key == "model":
             self._claude["ready"] = False
             self.brain.set_model(str(value))
+            self.watcher.set_model(str(value))
         elif key in ("wake", "wake_word"):
             self.speech.set_wake(bool(self.settings["wake"]) and not self.settings.get("paused"), self.settings["wake_word"])
         elif key == "paused":
@@ -487,6 +562,8 @@ class Controller(QObject):
     def _begin_listening(self):
         self.last_activity = time.time()
         self._fired = set()
+        if self.timer_done:
+            self._timer_dismiss(quiet=True)
         if self.speech.state != "ready":
             self._heard = ""
             self._message = ("My ears are still warming up. Tap Right Alt to type instead."
@@ -517,6 +594,8 @@ class Controller(QObject):
 
     @Slot()
     def openCommandBox(self):
+        if self.timer_done:
+            self._timer_dismiss(quiet=True)
         fg = w.foreground()
         if fg and w.pid_of(fg) != w.OWN_PID:
             self.focus_before_box = w.root_of(fg)
@@ -575,17 +654,26 @@ class Controller(QObject):
             job.text = "make the notes"
             job.route = "claude"
             job.rounds = 1
+            job.asked_at = time.time()
+            self.brain.hold = True
             self.brain.ask(jid, self._notes_request())
             text = job.text
         elif actions:
             job.route = "instant"
+            job.silent = all(a.get("do") in ("timer", "watch") and a.get("what") in ("start", "stop") for a in actions)
             for a in actions:
                 self.executor.push(jid, a)
             self.executor.end(jid)
         else:
             job.route = "claude"
-            msg = turn_text(text, windows, w.monitors(), self.executor._front())
+            context = self._context()
+            cont = self._continue_context(job)
+            if cont:
+                context.insert(0, cont)
+            msg = turn_text(text, windows, w.monitors(), self.executor._front(), context=context)
             job.rounds = 1
+            job.asked_at = time.time()
+            self.brain.hold = True
             self.brain.ask(jid, msg)
         self._heard = text
         self._steps = []
@@ -594,6 +682,11 @@ class Controller(QObject):
         self._typing_now = False
         self._feel = ""
         self.last_activity = time.time()
+        if job.silent:                       # a mode switch: no bubble, no fuss
+            self._heard = ""
+            self._bubble("", "", reset=True)
+            self._set_phase("hidden")
+            return
         self._react_words(text, final=True)
         line = random.choice(INSTANT_LINES.get(actions[0].get("do"), ["On it!"])) if actions else ""
         self._bubble("claude", line, reset=True)
@@ -682,8 +775,13 @@ class Controller(QObject):
                 break
             n += 1
             self._speech_event(m)
+        if self.timer_end and time.time() >= self.timer_end:
+            self._timer_ring()
+        if self._resume_notes and self.speech.state == "ready":
+            self._resume_notes = False
+            self._notes_action("resume")
         job = self.current
-        if job and not job.finished and job.route == "claude" and not job.turn_done and time.time() - job.t0 > STUCK_S:
+        if job and not job.finished and job.route == "claude" and not job.turn_done and time.time() - (job.asked_at or job.t0) > STUCK_S:
             # Claude went quiet: never leave the overlay spinning
             paths.log(f"job {job.id}: no answer from Claude in {STUCK_S}s")
             job.error = "Claude didn't answer in time. Try again."
@@ -709,6 +807,7 @@ class Controller(QObject):
             self.changed.emit()
         # quick while something is happening, relaxed when idle (saves battery in the tray)
         idle = self._phase == "hidden" and (self.current is None or self.current.finished) and not self.k_down
+        idle = idle and not (self.timer_end and self.timer_end - time.time() < 2)
         want = 60 if idle else 15
         if self.timer.interval() != want:
             self.timer.setInterval(want)
@@ -803,8 +902,28 @@ class Controller(QObject):
         if kind == "notes":
             self._notes_action(ev[2])
             return
+        if kind == "watch":
+            self._watch_event(ev[1], ev[2])
+            return
         jid = ev[1]
         job = self.jobs.get(jid)
+        if kind == "memory":
+            info = ev[2]
+            if job is not None and not job.cancelled and (job.route == "instant" or not info.get("ok")):
+                job.said = info.get("line") or ""
+                if job is self.current:
+                    self._message = job.said
+                    self._bubble("claude", job.said)
+                    if not info.get("ok"):
+                        self._set_feel("sorry")
+            self.changed.emit()
+            return
+        if kind == "timer":
+            self._timer_action(job, ev[2])
+            return
+        if kind == "watch_cmd":
+            self._watch_cmd(job, ev[2].get("what", "start"), ev[2].get("focus", ""))
+            return
         if kind == "step":
             st = ev[2]
             if job is None and jid == 0:           # undo, outside a job
@@ -816,6 +935,8 @@ class Controller(QObject):
             if not job.first_step:
                 job.first_step = st.get("t") or time.time()     # when it happened on screen
             job.steps.append(st)
+            if job.silent:
+                return
             if job is self.current:
                 self._steps = (self._steps + [st])[-4:]
                 if self._phase in ("thinking", "listening"):
@@ -864,6 +985,8 @@ class Controller(QObject):
         elif kind == "job_done":
             if job is None:
                 return
+            if job.route == "claude":
+                self.brain.release()
             if not job.finished:
                 job.finished = True
                 self._record(job)
@@ -886,6 +1009,315 @@ class Controller(QObject):
         elif what == "quit":
             self.react.emit("wave")
             self.later(1.6, self.quitRequested.emit)
+
+    # ------------------------------------------------------------ continuity ---
+    def _restore_state(self):
+        """What was going on before the program last stopped: the timer, the unfinished task, note-taker
+        and watch mode (the last two come back only after a crash: a deliberate quit switches them off)."""
+        now = time.time()
+        t = self.state.get("timer") or {}
+        if t.get("end"):
+            end = float(t["end"])
+            if end > now:
+                self.timer_end, self.timer_total = end, int(t.get("total") or 0)
+            elif now - end < 30 * 60:
+                self.timer_done, self.timer_total = True, int(t.get("total") or 0)
+            else:
+                self.state.set("timer", None)
+        ot = self.state.get("open_task")
+        if isinstance(ot, dict) and now - float(ot.get("t") or 0) < OPEN_TASK_S:
+            self.open_task = ot
+        n = self.state.get("notes") or {}
+        txt = n.get("txt") or ""
+        if txt and os.path.isfile(txt) and not n.get("made") and now - float(n.get("started") or 0) < 12 * 3600:
+            self.notes_txt, self.notes_started = txt, float(n.get("started") or now)
+            self.notes = self._read_transcript(txt, self.notes_started)
+            if n.get("on") and now - self.notes_started < 3 * 3600:
+                self._resume_notes = True            # it crashed mid-meeting: keep listening once speech is up
+        wt = self.state.get("watch") or {}
+        if wt.get("on"):
+            self.later(6.0, lambda f=str(wt.get("focus") or ""): self._watch_cmd(None, "start", f, quiet=True))
+        self._update_carry()
+
+    @staticmethod
+    def _read_transcript(path: str, started: float) -> list[tuple[float, str]]:
+        out = []
+        base = time.localtime(started)
+        day0 = time.mktime((base.tm_year, base.tm_mon, base.tm_mday, 0, 0, 0, 0, 0, -1))
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    m = re.match(r"\[(\d\d):(\d\d):(\d\d)\] (.*)", line.rstrip("\n"))
+                    if m:
+                        at = day0 + int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+                        if at < started - 60:
+                            at += 86400                      # past midnight
+                        out.append((at, m.group(4)))
+        except Exception as e:  # noqa
+            paths.log(f"notes: could not read the transcript back {e!r}")
+        return out
+
+    def _context(self) -> list[str]:
+        """What she is doing right now, for Claude: her modes, what to remember, what watch mode saw."""
+        user = str(self.settings.get("user_name") or "the user")
+        modes = []
+        if self.notes_on:
+            modes.append(f"note-taker mode is on ({len(self.notes)} lines so far)")
+        if self.watch_on:
+            modes.append("watch mode is on" + (f" (watching for: {self.watch_focus})" if self.watch_focus else ""))
+        if self.timer_end:
+            left = max(0, int(self.timer_end - time.time()))
+            modes.append(f"a timer is running: {left // 60} min {left % 60} s left of {self.timer_total // 60} min")
+        elif self.timer_done:
+            modes.append("the timer just ended (you are waving)")
+        out = []
+        if modes:
+            out.append("YOU: " + "; ".join(modes))
+        mem = self.memory.block(user)
+        if mem:
+            out.append(mem)
+        recent = [c for c in self.watch_comments if time.time() - c.get("t", 0) < 3600][-4:]
+        if recent:
+            out.append("WATCH COMMENTS (what watch mode spotted on their screen):\n"
+                       + "\n".join(f"- {c['at']} in {c.get('app') or 'a window'}: {c['text']}" for c in recent))
+        return out
+
+    def _continue_context(self, job: JobState) -> str:
+        """ "keep going": which task, how far it got, how it stopped."""
+        if not CONTINUE.match(normalize(job.text)):
+            return ""
+        task = self.open_task if self.open_task and time.time() - float(self.open_task.get("t") or 0) < OPEN_TASK_S else None
+        if task is None:
+            last = next((h for h in reversed(self._history) if h.get("route") == "claude"), None)
+            if not last:
+                return ""
+            try:
+                age = time.time() - time.mktime(time.strptime(last["at"], "%Y-%m-%d %H:%M:%S"))
+            except Exception:
+                age = 1e9
+            if age > 30 * 60:
+                return ""
+            task = {"text": last.get("task") or last["text"], "steps": last.get("steps") or [], "said": last.get("said") or "",
+                    "why": "it ended" + (f" with: {last['error']}" if last.get("error") else "")}
+        job.task = task["text"]
+        job.carried_steps = list(task.get("steps") or [])
+        done = "; ".join((task.get("steps") or [])[-8:]) or "nothing yet"
+        said = f' Your last line was "{task["said"]}".' if task.get("said") else ""
+        return (f'CONTINUE: they want you to pick up "{task["text"]}" ({task.get("why") or "it was cut off"}). '
+                f"Done so far: {done}.{said} Carry on from there; look at the screen first if you need to.")
+
+    def _track_task(self, job: JobState):
+        """Keeps the unfinished task (and saves it, so "keep going" works after a restart)."""
+        if job.route != "claude" or job.source == "internal":
+            return
+        steps = (job.carried_steps + [s["text"] for s in job.steps])[-10:]
+        text = job.task or job.text
+        unfinished = job.cut_off or (job.error and job.steps) or (job.cancelled and job.steps)
+        if unfinished:
+            why = ("it was cut off after many steps" if job.cut_off else "you stopped it" if job.cancelled
+                   else f"it stopped with an error: {job.error}")
+            self.open_task = {"text": text, "steps": steps, "said": job.said, "why": why, "t": time.time()}
+            self.state.set("open_task", self.open_task)
+        elif self.open_task and job.task and job.task == self.open_task.get("text") and not job.error:
+            self.open_task = None                       # finished it
+            self.state.set("open_task", None)
+
+    def _update_carry(self):
+        """For a fresh Claude conversation (after a recycle or a restart): the last few commands."""
+        rows = []
+        now = time.time()
+        for h in self._history[-8:]:
+            try:
+                age = now - time.mktime(time.strptime(h["at"], "%Y-%m-%d %H:%M:%S"))
+            except Exception:
+                continue
+            if age > CARRY_S or h.get("text", "").startswith("__"):
+                continue
+            how = ("cut off (unfinished)" if h.get("cut_off") else "stopped" if h.get("cancelled")
+                   else f"error: {h['error']}" if h.get("error") else "done")
+            did = "; ".join((h.get("steps") or [])[:6])
+            rows.append(f'- {h["at"][11:16]} "{h["text"][:140]}"' + (f' -> you said "{h["said"][:120]}"' if h.get("said") else "")
+                        + (f" | did: {did}" if did else "") + f" | {how}")
+        rows = rows[-6:]
+        text = ""
+        if rows:
+            text = "EARLIER (your conversation was restarted; this happened just before, oldest first):\n" + "\n".join(rows)
+        if self.open_task and now - float(self.open_task.get("t") or 0) < OPEN_TASK_S:
+            text = (text or "EARLIER:") + f'\nUNFINISHED TASK: "{self.open_task["text"][:200]}" ({self.open_task.get("why", "")})'
+        self._carry = text
+
+    # ------------------------------------------------------------------ timer ---
+    @Slot(int)
+    def startTimer(self, minutes: int):
+        self._timer_start(int(minutes) * 60)
+
+    @Slot()
+    def stopTimer(self):
+        self._timer_stop()
+
+    def _timer_action(self, job, info: dict):
+        what = info.get("what")
+        line = ""
+        if what == "start":
+            secs = int(info.get("seconds") or 0)
+            if secs > TIMER_MAX_S:
+                line = "Timers go up to an hour for now, so I set 60 minutes."
+            secs = self._timer_start(secs)
+            step = f"Timer: {secs // 60} min" if secs >= 60 else f"Timer: {secs} s"
+        elif what == "stop":
+            had = bool(self.timer_end or self.timer_done)
+            self._timer_stop()
+            step = "Timer stopped" if had else "No timer was running"
+        else:
+            if self.timer_end:
+                left = max(0, int(self.timer_end - time.time()))
+                line = (f"{-(-left // 60)} minutes left." if left >= 90 else f"{left} seconds left.") + f" ({self.timer_total // 60} min timer)"
+            elif self.timer_done:
+                line = "Time's up! Click me to stop."
+            else:
+                line = "No timer running. Right-click me, then Timer."
+            step = ""
+        if job is not None:
+            if step:
+                job.steps.append({"text": step, "ok": True, "kind": "timer", "t": time.time()})
+            if line:
+                job.said = line
+                if job is self.current:
+                    self._message = line
+                    self._bubble("claude", line)
+
+    def _timer_start(self, secs: int) -> int:
+        secs = max(10, min(TIMER_MAX_S, int(secs or 0)))
+        self.timer_end = time.time() + secs
+        self.timer_total = secs
+        self.timer_done = False
+        self.hidden_by_voice = False
+        self.state.set("timer", {"end": self.timer_end, "total": secs})
+        self.react.emit("nod")
+        paths.log(f"timer: {secs} s")
+        self.changed.emit()
+        return secs
+
+    def _timer_stop(self):
+        self.timer_end = 0.0
+        self.timer_done = False
+        self.state.set("timer", None)
+        self.changed.emit()
+
+    def _timer_ring(self):
+        """Time's up: no sound, no pop-up. She waves (and keeps waving) until you click her."""
+        self.timer_end = 0.0
+        self.timer_done = True
+        self.hidden_by_voice = False
+        self.state.set("timer", {"end": time.time(), "total": self.timer_total})
+        paths.log("timer: done")
+        self.react.emit("wave")
+        self.emoteNow.emit("sparkle")
+        self.changed.emit()
+
+    def _timer_dismiss(self, quiet: bool = False):
+        self.timer_done = False
+        self.state.set("timer", None)
+        self.last_activity = time.time()
+        if not quiet:
+            self.react.emit("hop")
+            self.emoteNow.emit("heart")
+        self.changed.emit()
+
+    # ------------------------------------------------------------- watch mode ---
+    @Slot()
+    def toggleWatch(self):
+        self._watch_cmd(None, "stop" if self.watch_on else "start", "")
+
+    def _watch_cmd(self, job, what: str, focus: str = "", quiet: bool = False):
+        line = ""
+        if what == "start":
+            self.watch_focus = focus.strip()
+            self.watch_offline = False
+            self.watcher.start(self.watch_focus)
+            self.watch_on = True
+            self.hidden_by_voice = False
+            self.state.set("watch", {"on": True, "focus": self.watch_focus})
+            if not quiet:
+                self.react.emit("perk")
+                if not self.settings.get("watch_told"):
+                    line = "Watching quietly. When I spot something, a ! shows over my head: click me to see it."
+                    self.settings["watch_told"] = True
+                    paths.save_json(paths.settings_path(), self.settings)
+            step = "Watch mode on"
+        elif what == "stop":
+            was = self.watch_on
+            self.watcher.stop()
+            self.watch_on = False
+            self.watch_busy = False
+            self.state.set("watch", None)
+            for c in self.watch_comments:
+                c["read"] = True
+            step = "Watch mode off" if was else "Watch mode was off"
+        else:
+            unread = [c for c in self.watch_comments if not c.get("read")]
+            if unread:
+                line = " ".join(c["text"] for c in unread[-3:])
+                for c in self.watch_comments:
+                    c["read"] = True
+            elif self.watch_comments:
+                line = "Nothing new. Last thing I spotted: " + self.watch_comments[-1]["text"]
+            else:
+                line = ("Nothing so far. A ! shows over my head when I spot something." if self.watch_on
+                        else "I'm not watching. Say \"watch me\" and I will.")
+            step = ""
+        if job is not None:
+            if step:
+                job.steps.append({"text": step, "ok": True, "kind": "watch", "t": time.time()})
+            if line:
+                job.said = line
+                if job is self.current:
+                    self._message = line
+                    self._bubble("claude", line)
+        elif line:
+            self._bubble("claude", line, reset=True)
+            self._set_phase("say", hold=min(9.0, 2.6 + 0.05 * len(line)))
+        self.changed.emit()
+
+    def _watch_event(self, kind: str, payload):
+        if not self.watch_on:
+            return
+        if kind == "checking":
+            self.watch_busy = bool(payload)
+            if payload:
+                self.watch_offline = False
+        elif kind == "comment":
+            item = dict(payload)
+            item["t"] = time.time()
+            self.watch_comments = (self.watch_comments + [item])[-30:]
+            self.react.emit("perk")
+            self.emoteNow.emit("bang")
+            paths.log(f"watch: spotted something in {item.get('app') or 'a window'}")
+        elif kind == "offline":
+            if not self.watch_offline:
+                self.watch_offline = True
+                self.emoteNow.emit("sweat")
+        self.changed.emit()
+
+    def _watch_show_next(self):
+        unread = [c for c in self.watch_comments if not c.get("read")]
+        if not unread:
+            return
+        c = unread[0]
+        c["read"] = True
+        more = len(unread) - 1
+        line = c["text"] + (f"  ({more} more: click again)" if more else "")
+        self._heard = ""
+        self._message = line
+        self._bubble("claude", line, reset=True)
+        self._set_feel("curious", 1.6)
+        self._set_phase("say", hold=min(12.0, 3.0 + 0.06 * len(line)))
+
+    # ----------------------------------------------------------------- memory ---
+    @Slot(str)
+    def forgetMemory(self, text: str):
+        self.memory.forget(text)
+        self.changed.emit()
 
     # ------------------------------------------------------------ note-taker ---
     def notes_folder(self) -> str:
@@ -910,10 +1342,19 @@ class Controller(QObject):
             os.makedirs(self.notes_folder(), exist_ok=True)
             self.notes_txt = os.path.join(self.notes_folder(), time.strftime("%Y-%m-%d %H.%M transcript.txt"))
             self.speech.set_notes(True)
+            self._save_notes_state(on=True)
             self._bubble("claude", "Glasses on, taking notes! Let everyone know I'm listening. "
                                    "Say \"give me the notes\" when you're done.")
             self.emoteNow.emit("pencil")
             paths.log("notes: on")
+        elif what == "resume":                       # after a crash: same transcript, same lines
+            if self.notes_on or self.speech.state != "ready":
+                return
+            self.notes_on = True
+            self.speech.set_notes(True)
+            self._save_notes_state(on=True)
+            self.emoteNow.emit("pencil")
+            paths.log(f"notes: back on after a restart ({len(self.notes)} lines kept)")
         elif what == "stop":
             was = self.notes_on
             self._notes_off()
@@ -925,6 +1366,7 @@ class Controller(QObject):
                 self._bubble("claude", "I haven't heard anything to take notes on yet. Say \"take notes\" first.")
                 self._set_feel("curious")
                 return
+            self._save_notes_state(on=False, made=True)
             self.queued.append(("__notes__", "internal"))
         self.changed.emit()
 
@@ -932,7 +1374,11 @@ class Controller(QObject):
         if self.notes_on:
             self.notes_on = False
             self.speech.set_notes(False)
+            self._save_notes_state(on=False)
             paths.log(f"notes: off, {len(self.notes)} lines")
+
+    def _save_notes_state(self, on: bool, made: bool = False):
+        self.state.set("notes", {"on": on, "txt": self.notes_txt, "started": self.notes_started, "made": made})
 
     def _add_note(self, at: float, text: str):
         self.notes.append((at, text))
@@ -980,11 +1426,12 @@ class Controller(QObject):
             self.executor.end(job.id)
             return
         if job.rounds >= MAX_ROUNDS:
-            job.error = "Stopped after several looks; tell me more exactly what to do."
+            job.cut_off = True               # not an error: "keep going" picks it up from here
             self.executor.end(job.id)
             return
         job.rounds += 1
         job.turn_done = False
+        job.asked_at = time.time()
         content = []
         for o in obs:
             if o["kind"] == "selection":
@@ -1005,7 +1452,7 @@ class Controller(QObject):
                 else:
                     content.append({"type": "text", "text": "SCREENSHOT: (failed)"})
         windows = w.list_windows()
-        content.append({"type": "text", "text": turn_text(job.text, windows, w.monitors(), self.executor._front()).replace(
+        content.append({"type": "text", "text": turn_text(job.task or job.text, windows, w.monitors(), self.executor._front()).replace(
             "INSTRUCTION:", "SAME INSTRUCTION (continue it):", 1)})
         self.executor.begin(job.id, windows)    # new numbering for the windows Claude now sees
         self.brain.ask(job.id, content)
@@ -1015,6 +1462,21 @@ class Controller(QObject):
         self._typing_now = False
         self.last_activity = time.time()
         read = lambda text: min(9.0, max(2.6, 1.4 + 0.05 * len(text or "")))  # noqa: E731
+        if job.silent:
+            if job.said:
+                self._set_phase("say", hold=read(job.said))
+            else:
+                self._set_phase("hidden")
+            return
+        if job.cut_off and not job.error:
+            self._feel = ""
+            line = random.choice(["That's a long one. Say \"keep going\" and I'll carry on.",
+                                  "Lots of steps! Say \"keep going\" and I'll keep at it."])
+            self._message = line
+            self._bubble("claude", line)
+            self._set_feel("curious")
+            self._set_phase("say", hold=read(line))
+            return
         if job.error or (job.steps and all(not s["ok"] for s in job.steps)):
             self._feel = ""
         if job.error:
@@ -1060,6 +1522,10 @@ class Controller(QObject):
                  "source": job.source, "route": job.route, "steps": [s["text"] for s in job.steps][:12],
                  "ok": not job.error and not job.cancelled and (not job.steps or any(s["ok"] for s in job.steps)),
                  "said": job.said, "error": job.error, "cancelled": job.cancelled, "first_s": secs}
+        if job.cut_off:
+            entry["cut_off"] = True
+        if job.task:
+            entry["task"] = job.task
         self._history.append(entry)
         self._history = self._history[-200:]
         try:
@@ -1068,7 +1534,10 @@ class Controller(QObject):
                 f.write(json.dumps(entry) + "\n")
         except Exception as e:  # noqa
             paths.log(f"history: could not save {e!r}")
-        paths.log(f"job {job.id} {job.route} {'ok' if entry['ok'] else 'not ok'}: first step {secs}s, {len(job.steps)} steps")
+        paths.log(f"job {job.id} {job.route} {'ok' if entry['ok'] else 'not ok'}"
+                  f"{' (cut off: keep going)' if job.cut_off else ''}: first step {secs}s, {len(job.steps)} steps")
+        self._track_task(job)
+        self._update_carry()
         self.changed.emit()
 
     @Slot()

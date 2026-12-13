@@ -35,6 +35,11 @@ Window {
         talking: ctl.talking
         lookX: ctl.look[0]
         lookY: ctl.look[1]
+        timerEnd: ctl.timerEnd
+        timerTotal: ctl.timerTotal
+        timerDone: ctl.timerDone
+        watchUnread: ctl.watchUnread
+        watchBusy: ctl.watchBusy
         // (a pixel character keeps its size: scaling it would blur its pixels)
         scale: guy.isChar ? 1.0 : hit.pressed && !win.dragging ? 0.94 : hit.containsMouse ? 1.04 : 1.0
         transformOrigin: Item.Bottom

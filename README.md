@@ -33,6 +33,7 @@ moves windows, writes for you, opens apps, presses keys, edits what you selected
 | 🚀 **Open anything**<br><sub>Any installed app, any file or folder, web pages, and app links like <code>ms-settings:bluetooth</code>.</sub> | 🎹 **Keys and media**<br><sub>"New tab", "save", "press enter three times", "next song", "volume up".</sub> | 🔎 **Answer questions**<br><sub>Web search for current facts, math, and quick answers right in his bubble.</sub> |
 | 🗂️ **Find your files**<br><sub>"Open my resume": he searches your folders (read-only), then opens it.</sub> | 💻 **Check the PC**<br><sub>"How much battery do I have?", Wi-Fi, IP, disk space, through safe one-line commands.</sub> | 👀 **Look and click**<br><sub>"Click the sign-in button": he takes a screenshot, finds it, clicks it.</sub> |
 | 📝 **Take notes**<br><sub>"Take notes": glasses on, he writes down what's said. "Give me the notes": a Word doc with organized notes and the full transcript.</sub> | 🙈 **Get out of the way**<br><sub>"Close yourself" hides him until you talk to him again; "quit" closes him.</sub> | 🗑️ **Delete inside apps**<br><sub>"Delete this sticky note", "delete the selected paragraph". Never your files.</sub> |
+| ⏱️ **Silent study timer**<br><sub>"25 minute timer", or right-click ▸ Timer. He holds it up; when it ends he waves until you click him. No sound, works offline.</sub> | 🔍 **Watch mode**<br><sub>"Watch me code": magnifying glass up, he looks over your shoulder in silence. A <b>!</b> appears when you're missing something; click him to see it.</sub> | 🧠 **Remembers, and keeps going**<br><sub>"Remember that my gate is B12" stays across restarts. "Keep going" picks up a long task right where it stopped.</sub> |
 
 <br>
 
@@ -46,7 +47,7 @@ moves windows, writes for you, opens apps, presses keys, edits what you selected
 He **reacts while you talk**: perks up when you hold the key, raises his arms with your voice, nods at every new word, and pops a little pixel emote for what you say:<br>
 ♥ when you thank him &nbsp;·&nbsp; ♪ for music &nbsp;·&nbsp; ✎ for writing &nbsp;·&nbsp; ? for questions &nbsp;·&nbsp; 👋 for "hey"
 
-While he works he **talks in a chat bubble** (Claude writes that line itself), types on a tiny keyboard, looks at the window he's moving, hops when he's done, sweats when something fails, puts on glasses to take notes, and dozes off after ten quiet minutes.
+While he works he **talks in a chat bubble** (Claude writes that line itself), types on a tiny keyboard, looks at the window he's moving, hops when he's done, sweats when something fails, puts on glasses to take notes, holds up a magnifying glass in watch mode, holds up the timer while you study, and dozes off after ten quiet minutes.
 
 He has **no app window**: drag him anywhere, click him to type, right-click for settings.
 
@@ -83,10 +84,16 @@ The trick: a cold `claude -p` takes 2.5 to 3.5 s to start, so Claude Hands keeps
 | <kbd>Esc</kbd>, or say "stop" | stops, and drops anything queued behind it |
 | "close yourself" / "go away" | hides until you talk to him again; "quit" closes him |
 | "take notes" … "give me the notes" | note-taker mode (glasses, pen and paper), then a Word doc of the notes |
+| "set a timer for 25 minutes", or right-click ▸ Timer | holds up a pixel timer (up to an hour); when it ends he waves until you click him. Silent, and it works offline |
+| "watch me" / "commenting mode" / "watch me code" | watch mode: no pop-ups; a **!** over his head when he spots something you're missing; click him to read it. "Stop watching" ends it |
+| "remember that …" / "what do you remember?" / "forget …" | keeps it across restarts; it's listed in Settings with a Forget button |
+| "keep going" | picks up the task that was cut off, even after a restart |
 | Drag him | stays where you put him |
-| Right-click him | Settings, wake word, size, hide-until-I-talk, pause, quit |
+| Right-click him | Settings, take notes, watch me, timer, wake word, size, character, hide-until-I-talk, pause, quit |
 
-Commands queue: *"open Notepad"* then *"snap it left"* both happen, in order.
+Commands queue: *"open Notepad"* then *"snap it left"* both happen, in order. A long task (many looks and clicks) gets up to 12 rounds; past that he stops and asks you to say *"keep going"*.
+
+**He doesn't lose the thread.** Each command tells Claude what he's in the middle of (his modes, what you asked him to remember). When the Claude session is refreshed (every 40 commands) or the app restarts, the first command carries a short account of the last few, so *"keep going"* still works. The timer, the unfinished task, note-taker mode and watch mode survive a restart; after a crash, note-taker and watch mode come back on by themselves.
 
 <br>
 
@@ -120,6 +127,8 @@ flowchart LR
 
 - **Only explicit instructions.** Push-to-talk by default. With the wake word on, speech is turned into text **on your PC** and nothing goes to Claude unless it starts with the wake word. Overheard talk gets *"Sounds like you're talking to someone else."*
 - **Note-taker mode is opt-in and visible**: he wears glasses while it's on, audio is never saved, and the transcript goes to Claude only when you ask for the notes. Many places require everyone's consent to record a conversation: tell people when you turn it on.
+- **Watch mode is opt-in and visible**: he holds a magnifying glass the whole time. A screenshot goes to Claude only after your screen changed and then held still (at most every 40 s; never when nothing changes), to a separate Claude session with **no tools at all**. Password managers, the lock screen and private/incognito windows are skipped. What he spotted is kept in `.claudehands\watch.jsonl`; screenshots are never saved.
+- **Remembers only what you ask**, in `.claudehands\memory.json`, and never passwords, codes or card numbers. "Forget" moves an item to `memory-forgotten.jsonl` rather than erasing it.
 - **Never deletes files.** He'll delete *inside* apps (text, a sticky note, a message you point at), but the Delete key is refused in File Explorer, and commands that delete, wipe, shut down, download, write files, change accounts or elevate are refused by a guard in the executor.
 - **Never sends, posts or buys** unless your instruction says so ("…and send it"). Never types passwords or secrets.
 - **Read-only file access for Claude**, with secrets folders blocked (`.ssh`, `.secrets`, `.aws`, `AppData`, `.env`, `*.pem`, `*credentials*`…).
@@ -191,6 +200,8 @@ Right-click him for the common ones. Everything lives in `%USERPROFILE%\.claudeh
 | `notes_folder` | `Documents\Claude Hands Notes` | Where note-taker docs and transcripts are saved |
 | `speech_python` / `speech_models` | `.claudehands\speech-venv`, `.claudehands\models` | Where speech runs and keeps its models |
 
+Also in that folder: `memory.json` (what he remembers), `state.json` (the timer, the unfinished task, which modes are on) and `watch.jsonl` (what watch mode spotted).
+
 If he ever crashes, `%USERPROFILE%\.claudehands\logs\crash.log` has every thread's Python stack at that instant and `trace.log` what he was doing just before (actions only, never what was said).
 
 Wake word trouble? `%USERPROFILE%\.claudehands\asr\wake.log` shows each thing the listener heard: its length, loudness, **only its first three words**, and what it decided.
@@ -200,7 +211,7 @@ Wake word trouble? `%USERPROFILE%\.claudehands\asr\wake.log` shows each thing th
 ## 🧪 Tests
 
 ```powershell
-.venv\Scripts\python test\test_app.py                 # 108 checks: parser, instant commands, every flow, in hidden windows
+.venv\Scripts\python test\test_app.py                 # 141 checks: parser, instant commands, every flow and mode, in hidden windows
 .venv\Scripts\python test\eval_brain.py smart         # 29 real commands + a notes write-up through Claude (uses your plan)
 powershell -File test\make_voice_clips.ps1 -Out clips ; .venv\Scripts\python test\test_speech.py clips   # speech + wake word
 .venv\Scripts\python docs\media\make_media.py         # redraws the pictures in this README
@@ -220,7 +231,10 @@ app/
   apps.py         Start menu apps, files, links      speech.py       talks to the speech worker
   docx_lite.py    note-taker's Word documents (standard library only)
   characters.py   your own pixel characters (docs/characters.md)
-  qml/            Buddy (him), Bubble, Overlay (glow), CommandBox, Home (settings), UI/Mascot.qml, UI/CharacterSprite.qml
+  memory.py       what he remembers, and the state that survives a restart
+  watcher.py      watch mode: when to look, and the tool-less Claude session that looks
+  qml/            Buddy (him), Bubble, Overlay (glow), CommandBox, Home (settings), UI/Mascot.qml,
+                  UI/CharacterSprite.qml, UI/TimerBoard.qml, UI/Magnifier.qml
 asr/              speech worker + Whisper engine (own Python environment)
 build/            PyInstaller spec, build / install / uninstall scripts
 docs/media/       the pictures above, and the script that draws them

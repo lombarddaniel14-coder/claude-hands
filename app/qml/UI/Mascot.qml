@@ -17,6 +17,7 @@ import UI
 Item {
     id: root
     property string mood: "idle"   // idle listening thinking working typing happy love excited laughing sorry confused sleepy notes
+                                   // watching (magnifying glass) timer (holding the timer up) alarm (time's up: waving)
     property real level: 0
     property real lookX: 0
     property real lookY: 0
@@ -25,6 +26,11 @@ Item {
     property bool active: true     // false while hidden: no animation runs
     property string emote: ""      // heart music question sweat sparkle pencil zzz bang
     property var skin: null        // a character made from your own pictures (character.json); null = him
+    property real timerEnd: 0      // ms since 1970; 0 = no timer
+    property real timerTotal: 0
+    property bool timerDone: false
+    property int watchUnread: 0    // watch mode spotted something: a "!" stays over the head until it is read
+    property bool watchBusy: false
     readonly property bool isChar: !!skin
     readonly property bool claudeOn: active && !isChar
     readonly property Item chara: charLoader.item
@@ -36,8 +42,11 @@ Item {
     readonly property color coralHi: "#F6896E"
     readonly property color coralLo: "#CB553B"
     readonly property color ink: "#17120F"
-    readonly property bool happyEyes: mood === "happy" || mood === "love" || mood === "laughing" || mood === "excited"
-    readonly property real effLookX: mood === "thinking" ? -0.35 : mood === "typing" ? 0 : lookX * 0.35
+    readonly property bool happyEyes: mood === "happy" || mood === "love" || mood === "laughing" || mood === "excited" || mood === "alarm"
+    readonly property bool watching: mood === "watching"
+    readonly property bool showTimer: (timerEnd > 0 || timerDone) && mood !== "typing"
+    property real scanX: 0
+    readonly property real effLookX: mood === "thinking" ? -0.35 : mood === "typing" ? 0 : watching ? scanX * 0.3 : lookX * 0.35
     readonly property real effLookY: mood === "thinking" ? -0.3 : mood === "typing" || mood === "notes" ? 0.3 : lookY * 0.3
     readonly property bool taking: mood === "notes"                  // note-taker: glasses, paper and pen
     property int paperLines: 2
@@ -46,7 +55,7 @@ Item {
     readonly property real armBase: mood === "listening" ? -0.35 - level * 1.1
                                   : mood === "excited" ? -1.2
                                   : mood === "sorry" || mood === "sleepy" ? 0.7
-                                  : mood === "notes" ? 0.9
+                                  : mood === "notes" || mood === "timer" ? 0.9
                                   : 0
     property real waveArm: 0
     property real tapL: 0
@@ -80,6 +89,10 @@ Item {
             lookY: root.lookY
             talking: root.talking
             active: root.active
+            timerEnd: root.timerEnd
+            timerTotal: root.timerTotal
+            timerDone: root.timerDone
+            watchBusy: root.watchBusy
         }
     }
 
@@ -144,7 +157,7 @@ Item {
             u: root.u
             id: armR
             x: root.u * 10 - 1
-            y: root.u * 2 + (root.mood === "thinking" ? -1.0 : root.armBase) * root.u + root.waveArm + root.tapR
+            y: root.u * 2 + (root.mood === "thinking" ? -1.0 : root.watching ? -0.6 : root.armBase) * root.u + root.waveArm + root.tapR
             width: root.u * 2 + 1
             height: root.u * 2
             Behavior on y { NumberAnimation { duration: 90 } }
@@ -271,7 +284,7 @@ Item {
         // note-taker: a sheet of paper held in front of him, filling up line by line
         Item {
             id: paper
-            visible: root.taking
+            visible: root.taking && !root.showTimer
             x: root.u * 3.2
             y: root.u * 3.3
             width: root.u * 5.6
@@ -301,6 +314,27 @@ Item {
             y: root.u * 4.2
             color: "#2E5BDB"
             rows: ["......XX", ".....XXX", "....XXX.", "...XXX..", "..XXX...", ".XXX....", "XX......", "X......."]
+        }
+
+        // the timer, held up in front of him
+        TimerBoard {
+            visible: root.showTimer
+            unit: root.u * 0.62
+            x: root.u * 3.2
+            y: root.u * 3.0
+            endMs: root.timerEnd
+            totalMs: root.timerTotal
+            done: root.timerDone
+            active: root.active
+            ink: "#1B1310"
+        }
+        // watch mode: a magnifying glass up to his right eye, sweeping as he looks around
+        Magnifier {
+            visible: root.watching
+            unit: root.u * 0.42
+            x: root.u * 7.45 + root.scanX * root.u * 0.45
+            y: root.u * 0.45
+            rim: "#1B1310"
         }
 
         // keyboard while typing
@@ -358,6 +392,38 @@ Item {
         }
         NumberAnimation { target: emoteSprite; property: "y"; from: root.emoteY0; to: root.emoteY1
                           duration: 1350; easing.type: Easing.OutCubic }
+    }
+    // watch mode spotted something: a "!" bobs over the head until you click to read it
+    Item {
+        id: bang
+        readonly property real cell: root.isChar && root.chara ? Math.max(2, Math.round(root.chara.u * 0.8)) : Math.max(2, Math.round(root.u * 0.42))
+        visible: root.watchUnread > 0
+        x: (root.isChar && root.chara ? root.chara.emoteX : sprite.x + root.u * 9.2) - cell
+        y: root.emoteY1 + bob
+        property real bob: 0
+        Pixel { unit: bang.cell; color: "#2A1F28"; rows: [".XX.", "XXXX", "XXXX", "XXXX", "XXXX", "XXXX", ".XX."] }   // outline
+        Pixel { unit: bang.cell; x: bang.cell; y: bang.cell; color: "#F7C948"; rows: ["XX", "XX", "XX", "..", "XX"] }
+        SequentialAnimation on bob {
+            running: root.active && bang.visible
+            loops: Animation.Infinite
+            NumberAnimation { to: -bang.cell; duration: 380; easing.type: Easing.OutQuad }
+            NumberAnimation { to: 0; duration: 380; easing.type: Easing.InQuad }
+            PauseAnimation { duration: 900 }
+        }
+    }
+    Timer {        // time's up: he waves, and keeps waving, until you click him
+        interval: 2600; repeat: true; triggeredOnStart: true
+        running: root.claudeOn && root.mood === "alarm"
+        onTriggered: { waveAnim.restart(); hopAnim.restart() }
+    }
+    SequentialAnimation {        // watch mode: the glass sweeps left and right
+        running: root.claudeOn && root.watching
+        loops: Animation.Infinite
+        NumberAnimation { target: root; property: "scanX"; to: -1; duration: root.watchBusy ? 450 : 1200; easing.type: Easing.InOutSine }
+        PauseAnimation { duration: root.watchBusy ? 120 : 800 }
+        NumberAnimation { target: root; property: "scanX"; to: 1; duration: root.watchBusy ? 450 : 1200; easing.type: Easing.InOutSine }
+        PauseAnimation { duration: root.watchBusy ? 120 : 1000 }
+        onRunningChanged: if (!running) root.scanX = 0
     }
     Timer {        // asleep: a z now and then (only while asleep, so idle costs nothing)
         interval: 5000; repeat: true

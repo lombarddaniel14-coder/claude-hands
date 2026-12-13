@@ -35,7 +35,7 @@ from .controller import Controller  # noqa: E402
 
 APP_ID = "ClaudeHands.Desktop"
 SERVER = "claude-hands-instance"
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 
 
 def normal_priority():
@@ -77,7 +77,7 @@ def install_crash_recorder():
 
     def hook(kind):
         def h(*args):
-            exc = args[0] if kind == "main" else args[0].exc_value
+            exc = args[1] if kind == "main" else args[0].exc_value
             tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-2000:]
             paths.log(f"uncaught error ({kind}): {tb}")
         return h
@@ -208,8 +208,8 @@ class Shell:
         s = self.ctl.settings
         if self.ctl.hidden_by_voice:          # "go away": until spoken to again
             return False
-        if self.ctl.notes_on:                 # taking notes: he stays in sight, glasses on
-            return True
+        if self.ctl.notes_on or self.ctl.watch_on or self.ctl.timer_end or self.ctl.timer_done:
+            return True                       # a mode is on (notes, watching, a timer): stay in sight
         if not s.get("hide_idle"):
             return True
         return self.ctl.phase != "hidden" or self.ctl.bubbleKind != "" or self.box.isVisible()
@@ -364,12 +364,32 @@ class Shell:
     def build_menu(self, quit_fn) -> QMenu:
         ctl = self.ctl
         menu = QMenu()
-        a_settings = menu.addAction("Settingsâ€¦")
+        a_settings = menu.addAction("Settings…")
         a_settings.triggered.connect(lambda: bring_to_front(self.home))
         menu.addSeparator()
         a_notes = menu.addAction("Take notes")
         a_notes.setCheckable(True)
         a_notes.triggered.connect(lambda _c=False: ctl.toggleNotes())
+        a_watch = menu.addAction("Watch me (silent comments)")
+        a_watch.setCheckable(True)
+        a_watch.triggered.connect(lambda _c=False: ctl.toggleWatch())
+        timer_menu = menu.addMenu("Timer")
+
+        def fill_timer():
+            timer_menu.clear()
+            if ctl.timer_end or ctl.timer_done:
+                left = max(0, int(ctl.timer_end - time.time())) if ctl.timer_end else 0
+                head = timer_menu.addAction("Time's up" if ctl.timer_done else
+                                            f"{-(-left // 60)} min left" if left >= 60 else f"{left} s left")
+                head.setEnabled(False)
+                stop = timer_menu.addAction("Stop the timer")
+                stop.triggered.connect(lambda _c=False: ctl.stopTimer())
+                timer_menu.addSeparator()
+            for mins in (5, 10, 15, 20, 25, 30, 45, 60):
+                a = timer_menu.addAction(f"{mins} minutes" if mins < 60 else "1 hour")
+                a.triggered.connect(lambda _c=False, m=mins: ctl.startTimer(m))
+
+        timer_menu.aboutToShow.connect(fill_timer)
         a_wake = menu.addAction("Listen for the wake word")
         a_wake.setCheckable(True)
         a_wake.triggered.connect(lambda c: ctl.setSetting("wake", bool(c)))
@@ -410,6 +430,8 @@ class Shell:
             s = ctl.settings
             a_wake.setChecked(bool(s.get("wake")))
             a_notes.setChecked(bool(ctl.notes_on))
+            a_watch.setChecked(bool(ctl.watch_on))
+            timer_menu.setTitle("Timer (running)" if ctl.timer_end else "Timer (time's up)" if ctl.timer_done else "Timer")
             a_pause.setChecked(bool(s.get("paused")))
             a_hide.setChecked(bool(s.get("hide_idle")))
             sizes.get(s.get("buddy_size", "m"), sizes["m"]).setChecked(True)

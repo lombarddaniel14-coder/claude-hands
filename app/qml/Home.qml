@@ -204,6 +204,51 @@ Window {
                 }
 
                 Card {
+                    objectName: "memoryCard"
+                    width: parent.width
+                    height: memCol.implicitHeight + 36
+                    Column {
+                        id: memCol
+                        x: 20; y: 18
+                        width: parent.width - 40
+                        spacing: 10
+                        Txt { text: "Remembered"; size: 15; strong: true; font.family: Theme.display; color: Theme.ink2 }
+                        Txt {
+                            visible: ctl.memoryList.length === 0
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            text: "Nothing yet. Say “remember that my gate is B12” and it stays, even after a restart. “What do you remember?” reads it back."
+                            size: 13; color: Theme.ink3
+                        }
+                        Repeater {
+                            model: ctl.memoryList
+                            Item {
+                                required property var modelData
+                                width: memCol.width
+                                height: Math.max(memText.implicitHeight, forgetBtn.implicitHeight)
+                                Txt {
+                                    id: memText
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - forgetBtn.width - 10
+                                    text: modelData
+                                    size: 13
+                                    wrapMode: Text.Wrap
+                                }
+                                Btn {
+                                    id: forgetBtn
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    small: true
+                                    kind: "quiet"
+                                    text: "Forget"
+                                    onClicked: ctl.forgetMemory(modelData)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Card {
                     width: parent.width
                     height: setCol.implicitHeight + 36
                     Column {

@@ -6,6 +6,9 @@ in small pieces like the real thing, and never contacts Claude. Used when CLAUDE
     "click ..."          look; then clicks at (100, 100)
     "slow ..."           types very slowly (for cancel tests)
     "fail ..."           an error result
+    "loop ..."           looks, and asks to look again every round (for the round limit)
+    "memorize ..."       a remember action
+    WATCH CHECK          watch mode: a comment if the focus says "test comment", else NOTHING
     "ping"               {"do":"none"}
     anything else        a say line
 """
@@ -97,6 +100,13 @@ class FakeProc:
             error = None
             if text.strip() == "ping":
                 self._text('ok\n')
+            elif text.startswith("WATCH CHECK"):
+                if "test comment" in text and has_image:
+                    self._text("COMMENT: Line 4 is missing a colon after the if.\n")
+                else:
+                    self._text("NOTHING\n")
+            elif "SCREENSHOT" in text and has_image and "loop" in text.lower():
+                self._text('{"do":"look"}\n')
             elif "SELECTED TEXT:" in text:
                 if "(nothing was selected)" in text:
                     self._text('{"do":"say","text":"Nothing was selected."}\n')
@@ -112,6 +122,12 @@ class FakeProc:
                     self._text(f"You have {out}% battery. [happy]\n")
             elif "SCREENSHOT" in text and has_image:
                 self._text('{"do":"say","text":"Found it!"}\n{"do":"click","x":100,"y":100,"button":"left","double":false}\n')
+            elif "CONTINUE:" in text and "loop" in text:
+                self._text('Picking it back up.\n{"do":"look"}\n')
+            elif instr.startswith("loop"):
+                self._text('Looking around.\n{"do":"look"}\n')
+            elif "memorize" in instr:
+                self._text('Noted! [happy]\n{"do":"remember","text":"' + instr.split("memorize", 1)[1].strip().replace('"', "") + '"}\n')
             elif "battery" in instr:
                 self._text('Checking.\n{"do":"run","command":"(Get-CimInstance Win32_Battery).EstimatedChargeRemaining"}\n')
             elif "wipe" in instr:

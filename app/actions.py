@@ -101,6 +101,7 @@ class Executor:
         self.own_hwnds: set[int] = set()
         self.shot_guard = None          # set by the controller: hides the overlay around a screenshot
         self.notes_source: dict | None = None   # set by the controller before "make the notes"
+        self.memory = None              # set by the controller: memory.Memory (remember / forget)
         self.last_doc = ""
         self.dry_run = bool(os.environ.get("CLAUDEHANDS_DRY_RUN"))   # tests: describe, do not touch the screen
         self._t = threading.Thread(target=self._run, name="executor", daemon=True)
@@ -655,6 +656,50 @@ class Executor:
             except Exception as e:  # noqa
                 paths.log(f"notes: could not open the document {e!r}")
         self._step(job, f"Made \"{title}\"", kind="notes")
+
+    # ------------------------------------------------------- memory and modes ---
+    def _a_remember(self, job: Job, a: dict):
+        if self.memory is None:
+            return
+        ok, line = self.memory.add(str(a.get("text") or ""))
+        text = str(a.get("text") or "").strip()
+        short = text if len(text) <= 48 else text[:45] + "..."
+        self._step(job, f"Remembered: {short}" if ok else "Didn't keep that one", ok=ok, kind="memory")
+        self.emit(("memory", job.id, {"ok": ok, "line": line}))
+
+    def _a_forget(self, job: Job, a: dict):
+        if self.memory is None:
+            return
+        gone = self.memory.forget(str(a.get("text") or ""))
+        if gone:
+            line = "Forgotten." if len(gone) == 1 else f"Forgot all {len(gone)} things."
+            self._step(job, "Forgot: " + (gone[0][:45] if len(gone) == 1 else f"{len(gone)} things"), kind="memory")
+        else:
+            line = "I don't have anything like that to forget."
+            self._step(job, "Nothing to forget", ok=False, kind="memory")
+        self.emit(("memory", job.id, {"ok": bool(gone), "line": line}))
+
+    def _a_recall(self, job: Job, a: dict):
+        if self.memory is not None:
+            self.emit(("say", job.id, self.memory.recall_line(), "happy" if self.memory.texts() else "curious"))
+
+    def _a_timer(self, job: Job, a: dict):
+        what = str(a.get("what") or "start").lower()
+        if what not in ("start", "stop", "status"):
+            what = "start"
+        try:
+            secs = int(float(a.get("seconds") or 0) or float(a.get("minutes") or 0) * 60)
+        except (TypeError, ValueError):
+            secs = 0
+        if what == "start" and secs <= 0:
+            secs = 25 * 60
+        self.emit(("timer", job.id, {"what": what, "seconds": secs}))
+
+    def _a_watch(self, job: Job, a: dict):
+        what = str(a.get("what") or "start").lower()
+        if what not in ("start", "stop", "tell"):
+            what = "start"
+        self.emit(("watch_cmd", job.id, {"what": what, "focus": str(a.get("focus") or "")}))
 
     def _a_undo(self, job: Job, a: dict):
         self._undo(job)

@@ -1,7 +1,8 @@
 """Instant commands: the common ones are understood on this laptop, with no round trip to Claude.
 
 "open spotify", "snap chrome left", "maximize this", "next song", "press enter", "undo" are done
-in well under a tenth of a second after the words are known. Anything that does not match one of
+in well under a tenth of a second after the words are known. The modes (timer, watch, notes) and
+"remember that ..." are here too, so they work with no internet (on a plane). Anything that does not match one of
 these patterns exactly goes to Claude, so a strict miss costs about a second, never a wrong action.
 """
 from __future__ import annotations
@@ -53,6 +54,102 @@ MEDIA = {
 }
 
 
+NUMS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+        "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+        "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
+        "fourty": 40, "fifty": 50, "sixty": 60}
+TIMER_STOP = {"stop the timer", "stop timer", "cancel the timer", "cancel timer", "end the timer", "end timer",
+              "turn off the timer", "kill the timer", "clear the timer", "dismiss the timer", "timer off",
+              "reset the timer", "stop my timer", "cancel my timer", "get rid of the timer"}
+TIMER_STATUS = {"how much time is left", "how much time left", "how long is left", "how long left", "time left",
+                "how much longer", "how long do i have", "how much time do i have", "how much time do i have left",
+                "timer status", "check the timer", "how long is left on the timer", "how much time is on the timer",
+                "how much is left on the timer", "how long until the timer ends", "whats left on the timer",
+                "what's left on the timer"}
+WATCH_START = {"watch me", "watch what i'm doing", "watch what im doing", "watch my screen", "watch my work",
+               "watch me work", "commenting mode", "comment mode", "review mode", "watch mode", "watching mode",
+               "look over my shoulder", "start watching", "start watching me", "keep an eye on me",
+               "keep an eye on my screen", "keep an eye on what i'm doing", "switch to commenting mode",
+               "switch to watch mode", "go into watch mode", "go into commenting mode", "enter watch mode",
+               "enter commenting mode", "start commenting mode", "start watch mode", "turn on watch mode",
+               "turn on commenting mode", "get into commenting mode", "go to commenting mode", "go to watch mode"}
+WATCH_FOCUS = {"watch me code": "my code", "watch my code": "my code", "watch me study": "what I'm studying",
+               "watch me draw": "my drawing", "watch my drawing": "my drawing", "watch me write": "my writing",
+               "watch my writing": "my writing", "watch my prompt": "the prompt I'm writing",
+               "watch my prompts": "the prompts I'm writing", "watch me prompt": "the prompts I'm writing"}
+WATCH_STOP = {"stop watching", "stop watching me", "stop commenting", "stop commenting mode", "turn off watch mode",
+              "turn off commenting mode", "watch mode off", "exit watch mode", "exit commenting mode", "end watch mode",
+              "end commenting mode", "you can stop watching", "stop looking over my shoulder", "leave watch mode",
+              "leave commenting mode", "stop watch mode"}
+WATCH_TELL = {"what did you notice", "what did you spot", "what did you see", "any comments", "do you have any comments",
+              "what are your comments", "read me your comments", "tell me what you noticed", "what have you noticed",
+              "what was the comment", "whats the comment", "what's the comment", "show me your comments",
+              "what did you find", "any notes for me", "what are you seeing"}
+RECALL = {"what do you remember", "what did i tell you to remember", "what have i told you to remember",
+          "what are you remembering", "what do you have remembered", "list what you remember",
+          "what's in your memory", "whats in your memory", "what is in your memory", "show me what you remember",
+          "what did i ask you to remember", "what do you remember about me", "tell me what you remember"}
+REMEMBER = re.compile(r"^(?:(?:hey|ok|okay|so|and|alright|please|can you|could you|would you|i want you to|"
+                      r"i need you to|claude|buddy|computer)[\s,]+)*(?:remember|don't forget|do not forget|dont forget|"
+                      r"keep in mind|make a note that|note that)(?:\s+that\b|\s*:)?[\s,:]*(?P<what>.+)$", re.I)
+NOT_A_FACT = re.compile(r"^(?:what|when|where|who|why|how|which|if|whether|me|us|this|that|it|to|the time|"
+                        r"anything|everything|something)\b", re.I)
+FORGET = re.compile(r"^(?:please\s+)?forget\s+(?:about\s+)?(?:that\s+)?(?P<what>.+)$")
+
+
+def number(words: str) -> float | None:
+    """ "25", "twenty five", "an", "half an", "1.5" -> a number; None if it is not one."""
+    t = (words or "").strip().replace("-", " ")
+    t = re.sub(r"^(?:for|of|about|like)\s+", "", t)
+    if re.fullmatch(r"\d+(?:\.\d+)?", t):
+        return float(t)
+    if t in ("half an", "half a", "a half"):
+        return 0.5
+    if t in ("a quarter of an", "quarter of an", "a quarter"):
+        return 0.25
+    parts = t.split()
+    if parts and all(p in NUMS for p in parts) and len(parts) <= 2:
+        return float(sum(NUMS[p] for p in parts))
+    return None
+
+
+def timer_seconds(t: str) -> int | None:
+    """ "set a timer for 25 minutes", "25 minute timer", "timer for an hour", "pomodoro" -> seconds."""
+    t = re.sub(r"\b(?:study|focus|studying|countdown)\s+timer\b", "timer", t)
+    t = re.sub(r"\bcountdown\b", "timer", t)
+    if t in ("pomodoro", "start a pomodoro", "pomodoro timer", "start pomodoro", "do a pomodoro"):
+        return 25 * 60
+    units = r"(?P<u>minutes?|mins?|seconds?|secs?|hours?|hrs?)"
+    pats = [
+        r"(?:set|start|make|give me|put on|run|do|begin)?\s*(?:me\s+)?(?:(?:a|an|the|my)\s+)?timer\s+(?:for|of|to|at)?\s*(?P<n>.+?)\s+" + units,
+        r"(?:set|start|make|give me|put on|run|do|begin)?\s*(?:me\s+)?(?:(?:a|an|the|my)\s+)?(?P<n>.+?)\s*" + units + r"\s+timer",
+        r"(?:time me|count down|countdown)\s+(?:for\s+)?(?P<n>.+?)\s+" + units,
+        r"(?:set|start)\s+(?:a\s+)?timer\s+(?P<n>\d+)",
+    ]
+    for pat in pats:
+        m = re.fullmatch(pat, t)
+        if not m:
+            continue
+        n = number(m.group("n"))
+        if n is None or n <= 0:
+            return None
+        u = (m.groupdict().get("u") or "minutes")[:3]
+        secs = n * (3600 if u in ("hou", "hrs", "hr") or u.startswith("h") else 1 if u.startswith("s") else 60)
+        return int(round(secs))
+    return None
+
+
+def parse_memory(text: str) -> list[dict] | None:
+    """ "remember that my gate is B12" keeps the words as said (not lowercased)."""
+    raw = re.sub(r"\s+", " ", (text or "").replace("’", "'")).strip().rstrip(".!")
+    m = REMEMBER.match(raw)
+    if m:
+        what = m.group("what").strip(" ,:")
+        if what and not NOT_A_FACT.match(what) and len(what.split()) >= 2:
+            return [{"do": "remember", "text": what}]
+    return None
+
+
 def normalize(text: str) -> str:
     t = (text or "").lower().strip()
     t = t.replace("’", "'").replace("-", " ")
@@ -89,9 +186,32 @@ class FastPath:
 
     def parse(self, text: str, windows: list[dict] | None = None) -> list[dict] | None:
         """Actions for a command that is certainly one of the common ones; None means ask Claude."""
+        mem = parse_memory(text)
+        if mem:
+            return mem
         t = normalize(text)
-        if not t or len(t) > 60:
+        if not t or len(t) > 70:
             return None
+        if t in RECALL:
+            return [{"do": "recall"}]
+        m = FORGET.fullmatch(t)
+        if m and m.group("what") not in ("that", "it", "this", "about it", "what i said", "what i just said"):
+            return [{"do": "forget", "text": m.group("what")}]
+        if t in TIMER_STOP:
+            return [{"do": "timer", "what": "stop"}]
+        if t in TIMER_STATUS:
+            return [{"do": "timer", "what": "status"}]
+        secs = timer_seconds(t)
+        if secs:
+            return [{"do": "timer", "what": "start", "seconds": secs}]
+        if t in WATCH_START:
+            return [{"do": "watch", "what": "start"}]
+        if t in WATCH_FOCUS:
+            return [{"do": "watch", "what": "start", "focus": WATCH_FOCUS[t]}]
+        if t in WATCH_STOP:
+            return [{"do": "watch", "what": "stop"}]
+        if t in WATCH_TELL:
+            return [{"do": "watch", "what": "tell"}]
         windows = windows if windows is not None else w.list_windows()
 
         if t in ("undo", "undo that", "undo it", "put it back", "put them back", "go back to how it was"):
