@@ -1,0 +1,49 @@
+name: Something went wrong
+description: He crashed, did the wrong thing, or didn't hear you.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please leave out anything personal: names, file paths with your name in them, what was on your screen, what you said to him.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you said or typed, what you expected, and what he did instead.
+      placeholder: |
+        I said "snap Chrome left". He answered "Sliding it over" but nothing moved.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The last "start" line in %USERPROFILE%\.claudehands\logs\app.log (for example "start 1.6.1").
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows
+      options:
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How you run him
+      options:
+        - From source (python -m app.main)
+        - Built and installed (build.ps1 + install.ps1)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (if he crashed)
+      description: |
+        The last 30 lines of %USERPROFILE%\.claudehands\logs\crash.log and trace.log. They hold actions and stack traces, never what was said, but read them before pasting.
+      render: text

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Claude Code itself (sign-in, plans, the CLI)
+    url: https://github.com/anthropics/claude-code/issues
+    about: Claude Hands only drives Claude Code. Problems with Claude Code or your plan belong there.

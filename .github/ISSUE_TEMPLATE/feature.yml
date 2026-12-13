@@ -1,0 +1,24 @@
+name: An idea
+description: A new thing he could do, a new mode, or a better way to do an old one.
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should he do?
+      description: Say it the way you would say it to him, and what you'd want to see happen.
+      placeholder: |
+        "Read me my next calendar event" and he says it in his bubble.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: When would you use it?
+      description: One real moment from your day is more useful than a list.
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: It doesn't need him to delete files, send or post anything on his own, or type passwords.

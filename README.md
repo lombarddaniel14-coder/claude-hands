@@ -10,17 +10,17 @@ Hold <kbd>Right Alt</kbd>, say what you want, let go. He answers in a chat bubbl
 moves windows, writes for you, opens apps, presses keys, edits what you selected. On your Claude subscription.
 
 [![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows11&logoColor=white)](#-getting-started)
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](#-getting-started)
-[![Qt Quick](https://img.shields.io/badge/UI-Qt%20Quick%20%2F%20PySide6-41CD52?logo=qt&logoColor=white)](#-how-it-works)
 [![Runs on Claude Code](https://img.shields.io/badge/runs%20on-Claude%20Code-D97757)](#-how-it-works)
 [![Whisper on device](https://img.shields.io/badge/speech-Whisper%2C%20on%20device-7C3AED)](#-speech)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-<img src="docs/media/promo.gif" width="880" alt="A 30-second tour: he writes a packing list in Notepad, snaps Chrome and Spotify side by side, spots a missing colon in watch mode, holds up a study timer and waves when it ends, takes meeting notes in glasses, and remembers a gate number">
-
-<sub>▶ <a href="docs/media/promo.mp4">Watch it in 1080p (MP4, 30 s)</a></sub>
+**[Get started](#-getting-started)** &nbsp;·&nbsp; [What he can do](#-what-he-can-do) &nbsp;·&nbsp; [Safety](#️-safety) &nbsp;·&nbsp; [How it works](#-how-it-works)
 
 </div>
+
+https://github.com/user-attachments/assets/e8244585-e460-4dbb-9a8f-8e63c75dc1b4
+
+<div align="center"><sub>No player (in the GitHub app, say)? <a href="docs/media/promo.gif">Watch it as a GIF</a></sub></div>
 
 > [!NOTE]
 > **Unofficial.** A personal open-source project, not made by or affiliated with Anthropic. Claude is a trademark of Anthropic, PBC. Claude Hands drives the official [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI that you install and sign in to yourself.
@@ -219,7 +219,7 @@ Wake word trouble? `%USERPROFILE%\.claudehands\asr\wake.log` shows each thing th
 .venv\Scripts\python test\eval_brain.py smart         # 29 real commands + a notes write-up through Claude (uses your plan)
 powershell -File test\make_voice_clips.ps1 -Out clips ; .venv\Scripts\python test\test_speech.py clips   # speech + wake word
 .venv\Scripts\python docs\media\make_media.py         # redraws the pictures in this README
-.venv\Scripts\python docs\media\make_promo.py         # renders the 30-second video (frame-exact; needs ffmpeg)
+.venv\Scripts\python docs\media\make_promo.py         # renders the 30-second video (frame-exact; needs ffmpeg; --tall for a 4:5 cut)
 ```
 
 Tests never put a window in front of you or type into your apps: the executor runs dry and windows open invisible.

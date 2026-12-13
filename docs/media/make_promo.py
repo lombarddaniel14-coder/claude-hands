@@ -4,6 +4,7 @@ screen): docs/media/promo.mp4 (1080p) and docs/media/promo.gif (for the README, 
     python docs/media/make_promo.py                                   him, into docs/media
     python docs/media/make_promo.py --character <id> --out <file>     your own character (keep that one private)
     python docs/media/make_promo.py --stills 3,9,13 --out <folder>    a few frames as PNGs, for a look
+    python docs/media/make_promo.py --tall --out <file.mp4>           the 4:5 cut (1080x1350) for phone feeds like LinkedIn
 
 Frame-exact on any PC: Qt's fixed animation step (QSG_FIXED_ANIMATION_STEP) moves every animation and timer
 16 ms per tick, and a frame is taken every 2 ticks, so a slow or busy machine renders slower, never jerkier.
@@ -24,7 +25,7 @@ os.environ["QSG_FIXED_ANIMATION_STEP"] = "1"
 os.environ["QT_D3D_NO_VBLANK_THREAD"] = "1"
 
 from PySide6.QtCore import Qt, QUrl  # noqa: E402
-from PySide6.QtGui import QGuiApplication, QImage  # noqa: E402
+from PySide6.QtGui import QGuiApplication, QImage, QTransform  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickWindow  # noqa: E402,F401
 
@@ -39,17 +40,28 @@ def main():
     ap.add_argument("--out", default="")
     ap.add_argument("--stills", default="")
     ap.add_argument("--gif-width", type=int, default=880)
+    ap.add_argument("--tall", action="store_true")
     a = ap.parse_args()
+    if a.tall and not a.stills and not (a.out and a.out.lower().endswith(".mp4")):
+        raise SystemExit("--tall needs --out <file.mp4> (the README's files stay 16:9)")
+    if a.tall:
+        # a window can't be taller than the screen, so the 1280 x 1600 scene is drawn on its side in a
+        # 1600 x 1280 window at a fixed 0.9 scale (1440 x 1152 pixels), and each frame is turned upright
+        os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "0"
+        os.environ["QT_SCALE_FACTOR"] = "0.9"
 
     app = QGuiApplication(sys.argv)
     eng = QQmlApplicationEngine()
     eng.addImportPath(os.path.join(ROOT, "app", "qml"))
+    props = {"tall": True} if a.tall else {}
     if a.character:
         from app import characters
         spec = characters.load(a.character)
         if not spec:
             raise SystemExit(f"no such character: {a.character}")
-        eng.setInitialProperties({"skin": spec})
+        props["skin"] = spec
+    if props:
+        eng.setInitialProperties(props)
     warns = []
     eng.warnings.connect(lambda ws: [warns.append(w.toString()) for w in ws])
     eng.load(QUrl.fromLocalFile(os.path.join(HERE, "Promo.qml")))
@@ -76,15 +88,20 @@ def main():
         if k not in wanted:
             continue
         img = win.grabWindow().convertToFormat(QImage.Format.Format_RGB888)
+        if a.tall:
+            img = img.transformed(QTransform().rotate(90))
         if stills:
             os.makedirs(out_dir, exist_ok=True)
             img.save(os.path.join(out_dir, f"promo-{k / FPS:05.2f}s.png"))
             continue
         if ff is None:
             w, h = img.width(), img.height()
+            size = "1080:1350" if a.tall else "1920:1080"
+            if abs(w / h - (0.8 if a.tall else 16 / 9)) > 0.01:
+                raise SystemExit(f"the window came out {w}x{h}, not the scene's shape (a screen too small to hold it?)")
             ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
             ff = subprocess.Popen([ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
-                                   "-r", str(FPS), "-i", "-", "-vf", "scale=1920:1080:flags=lanczos", "-c:v", "libx264",
+                                   "-r", str(FPS), "-i", "-", "-vf", f"scale={size}:flags=lanczos", "-c:v", "libx264",
                                    "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", mp4],
                                   stdin=subprocess.PIPE)
         bpl = img.bytesPerLine()
